@@ -75,7 +75,7 @@ function queueOrSendFiles(filePaths) {
 }
 
 function createMainWindow() {
-  const iconPath = path.join(__dirname, 'icon.png');
+  const iconPath = path.join(__dirname, 'icon.ico');
 
   mainWindow = new BrowserWindow({
     width: 1380,
