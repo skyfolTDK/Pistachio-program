@@ -1,0 +1,156 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+/* Тема по умолчанию: Фисташковый */
+:root,
+[data-theme="pistachio"] {
+  --accent: #5B8F31;
+  --accent-hover: #477224;
+  --accent-text: #446E22;
+  --accent-soft: #F3F9EC;
+  --accent-soft-hover: #E4F1D5;
+  --accent-border: #C3DF9F;
+  --bg-app: #F8FAFC;
+  --bg-surface: #FFFFFF;
+  --bg-panel: #F1F5F9;
+  --scroll-track: #F1F5F9;
+  --scroll-thumb: #CBD5E1;
+  --scroll-thumb-hover: #94A3B8;
+}
+
+[data-theme="emerald"] {
+  --accent: #1E6B3B;
+  --accent-hover: #16532D;
+  --accent-text: #16532D;
+  --accent-soft: #F2F8F3;
+  --accent-soft-hover: #DFEFE2;
+  --accent-border: #BFE0C6;
+}
+
+[data-theme="cobalt"] {
+  --accent: #1D5B9E;
+  --accent-hover: #16467C;
+  --accent-text: #16467C;
+  --accent-soft: #EFF6FF;
+  --accent-soft-hover: #DBEAFE;
+  --accent-border: #BFDBFE;
+}
+
+[data-theme="amber"] {
+  --accent: #B45309;
+  --accent-hover: #92400E;
+  --accent-text: #92400E;
+  --accent-soft: #FFFBEB;
+  --accent-soft-hover: #FEF3C7;
+  --accent-border: #FDE68A;
+}
+
+[data-theme="plum"] {
+  --accent: #7E2257;
+  --accent-hover: #611842;
+  --accent-text: #611842;
+  --accent-soft: #FDF2F8;
+  --accent-soft-hover: #FCE7F3;
+  --accent-border: #FBCFE8;
+}
+
+[data-theme="graphite"] {
+  --accent: #334155;
+  --accent-hover: #1E293B;
+  --accent-text: #1E293B;
+  --accent-soft: #F1F5F9;
+  --accent-soft-hover: #E2E8F0;
+  --accent-border: #CBD5E1;
+}
+
+/* Особый стиль PAS: Comic Sans + очень светлая желтоватая бумага */
+[data-theme="pas"] {
+  --accent: #5B8F31;
+  --accent-hover: #477224;
+  --accent-text: #446E22;
+  --accent-soft: #F3E9C5;
+  --accent-soft-hover: #E9DCAD;
+  --accent-border: #D4C38B;
+  --bg-app: #FAF3DA;
+  --bg-surface: #FFFDF3;
+  --bg-panel: #F4E9C6;
+  --scroll-track: #F4E9C6;
+  --scroll-thumb: #D4C38F;
+  --scroll-thumb-hover: #B8A46C;
+  --font-sans: "Comic Sans MS", "Comic Sans", "Pangolin", cursive, sans-serif;
+  --font-mono: "Comic Sans MS", "Comic Sans", "Pangolin", cursive, sans-serif;
+  --color-slate-50: #FAF3DA;
+  --color-slate-100: #F4E9C6;
+  --color-slate-200: #E5D8AE;
+  --color-slate-300: #D4C38F;
+}
+
+[data-theme="pas"],
+[data-theme="pas"] body,
+[data-theme="pas"] button,
+[data-theme="pas"] input,
+[data-theme="pas"] select,
+[data-theme="pas"] textarea,
+[data-theme="pas"] .font-mono,
+[data-theme="pas"] .font-sans {
+  font-family: "Comic Sans MS", "Comic Sans", "Pangolin", cursive, sans-serif !important;
+}
+
+[data-theme="pas"] .bg-white {
+  background-color: #FFFDF3;
+}
+
+[data-theme="pas"] .bg-\[\#F8FAFC\] {
+  background-color: #FAF3DA;
+}
+
+[data-theme="pas"] .bg-\[\#F1F5F9\] {
+  background-color: #F4E9C6;
+}
+
+[data-theme="pas"] .hover\:bg-white:hover {
+  background-color: #FFFDF3;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    font-family: var(--font-sans);
+    background-color: var(--bg-app);
+    color: #0F172A;
+  }
+
+  ::selection {
+    background-color: var(--accent-soft-hover);
+    color: var(--accent-text);
+  }
+
+  /* Аккуратные полосы прокрутки для лабораторных панелей */
+  ::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: var(--scroll-track);
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--scroll-thumb);
+    border-radius: 3px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--scroll-thumb-hover);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}

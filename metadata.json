@@ -1,0 +1,6 @@
+{
+  "name": "Pistachio-IR",
+  "description": "Веб-станция обработки ИК-Фурье (FTIR) спектров в стиле SpectraGryph с поддержкой файлов .a2r, пакетной конвертацией и полным набором спектральной математики.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

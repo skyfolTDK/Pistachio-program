@@ -1,0 +1,51 @@
+appId: com.pistachio.ir
+productName: Pistachio-IR
+copyright: Copyright © 2026 Pistachio-IR
+
+directories:
+  output: release
+
+files:
+  - dist/**/*
+  - electron/**/*
+  - "!dist/assets/aistudio/*.txt"
+  - "!dist/assets/aistudio/*.webp"
+  - "!dist/favicon.ico"
+
+win:
+  icon: electron/icon.png
+  target:
+    - target: nsis
+      arch:
+        - x64
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Pistachio-IR
+  installerLanguages:
+    - ru_RU
+    - en_US
+  language: "1049"
+  artifactName: "Pistachio-IR-Setup-${version}.exe"
+
+fileAssociations:
+  - ext: a2r
+    name: Agilent MicroLab IR Spectrum
+    description: ИК-спектр Agilent MicroLab (.a2r)
+    role: Viewer
+  - ext: dx
+    name: JCAMP-DX IR Spectrum
+    description: ИК-спектр JCAMP-DX (.dx)
+    role: Viewer
+  - ext: jdx
+    name: JCAMP-DX IR Spectrum
+    description: ИК-спектр JCAMP-DX (.jdx)
+    role: Viewer
+  - ext: spc
+    name: Galactic SPC Spectrum
+    description: ИК-спектр Galactic SPC (.spc)
+    role: Viewer
