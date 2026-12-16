@@ -2,6 +2,7 @@ appId: com.pistachio.ir
 productName: Pistachio-IR
 copyright: Copyright © 2026 Pistachio-IR
 npmRebuild: false
+publish: null
 
 directories:
   output: release
