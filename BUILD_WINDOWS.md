@@ -1,36 +1,46 @@
-# Сборка установщика Windows (.exe) для Pistachio-IR
+# Сборка установщиков Windows (.exe) и macOS (.dmg) для Pistachio-IR
 
-Проект полностью настроен под Electron + `electron-builder` (установщик NSIS для Windows x64 с русским языком, выбором папки установки, ярлыками на рабочем столе и в меню «Пуск», а также ассоциацией файлов `.a2r`, `.dx`, `.jdx` и `.spc`).
-
----
-
-## Способ 1: Автоматическая сборка через GitHub (рекомендуется, без установки программ на ПК)
-
-1. Нажмите в AI Studio кнопку **GitHub** (или попросите «выгрузить в GitHub») и отправьте проект в репозиторий GitHub.
-2. Откройте репозиторий на GitHub → вкладка **Actions** → выберите **Build Windows Installer (Pistachio-IR)**.
-3. Сборка запустится автоматически при пуше в ветку `main` (или нажмите **Run workflow** вручную).
-4. Через ~2–3 минуты внизу завершённой сборки появится файл **Pistachio-IR-Windows-Installer** — скачайте архив и запустите **`Pistachio-IR-Setup-1.0.0.exe`**.
+Проект настроен под Electron + `electron-builder` для обеих систем:
+- **Windows (x64):** установщик NSIS `Pistachio-IR-Setup-1.0.0.exe` (русский мастер установки, выбор папки, ярлыки, ассоциации `.a2r`, `.dx`, `.jdx`, `.spc`).
+- **macOS (Apple Silicon `arm64` и Intel `x64`):** образы `Pistachio-IR-1.0.0-arm64.dmg` (M1/M2/M3/M4) и `Pistachio-IR-1.0.0-x64.dmg` (Intel), поддержка открытия `.a2r`/`.dx`/`.spc` двойным кликом в Finder.
 
 ---
 
-## Способ 2: Локальная сборка на компьютере с Windows
+## Способ 1: Автоматическая сборка через GitHub (рекомендуется)
+
+1. Отправьте обновления проекта в GitHub.
+2. Откройте вкладку **Actions** → **Build Desktop Installers (Windows & macOS)**.
+3. После завершения сборки внизу в блоке **Artifacts** появятся два архива:
+   - **Pistachio-IR-Windows-Installer** → `Pistachio-IR-Setup-1.0.0.exe`
+   - **Pistachio-IR-macOS-Installers** → `Pistachio-IR-1.0.0-arm64.dmg` (для Mac на чипах M1–M4) и `Pistachio-IR-1.0.0-x64.dmg` (для Intel Mac).
+
+### Первый запуск на macOS (без платной подписи Apple Developer)
+
+1. Откройте `.dmg` и перетащите **Pistachio-IR** в папку **Программы (Applications)**.
+2. Поскольку приложение не подписано платным сертификатом Apple, при первом запуске macOS может показать предупреждение безопасности. В этом случае откройте **Терминал** и выполните одну команду:
+
+```bash
+xattr -cr /Applications/Pistachio-IR.app
+```
+
+После этого **Pistachio-IR** будет открываться обычным двойным кликом.
+
+---
+
+## Способ 2: Локальная сборка на вашем компьютере
 
 Требуется установленный [Node.js 20+](https://nodejs.org/).
 
+Для Windows:
 ```powershell
 npm install
 npm run dist:win
 ```
 
-Готовый установщик появится в папке:
-
-```text
-release\Pistachio-IR-Setup-1.0.0.exe
+Для macOS (на Mac):
+```bash
+npm install
+npm run dist:mac
 ```
 
-Для быстрого запуска десктоп-версии без создания установщика:
-
-```powershell
-npm run build:electron
-npm run electron:start
-```
+Готовые установщики появятся в папке `release/`.

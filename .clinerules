@@ -27,8 +27,8 @@
 - `src/components/A2RInspectorModal.tsx` — «Инспектор потоков .a2r» (переключение между образцом и однолучевым фоном + ручная бинарная калибровка с предпросмотром).
 - `src/components/ExportModal.tsx` — модальное окно экспорта данных и графиков для публикаций.
 - `src/components/PistachioIcon.tsx` — иконка логотипа **Pistachio-IR** (пользовательский PNG `./assets/aistudio/image_a07de301.png`).
-- `electron/main.cjs`, `electron/preload.cjs`, `electron/icon.png` — десктопная оболочка Windows (Electron, единый экземпляр, открытие `.a2r`/`.dx`/`.spc` по двойному клику).
-- `electron-builder.yml`, `.github/workflows/build-windows.yml`, `BUILD_WINDOWS.md` — конфигурация NSIS-установщика Windows `Pistachio-IR-Setup-*.exe` и автосборка в GitHub Actions.
+- `electron/main.cjs`, `electron/preload.cjs`, `electron/icon.png`, `electron/icon.ico` — десктопная оболочка Windows и macOS (Electron, единый экземпляр, системное меню macOS, открытие `.a2r`/`.dx`/`.spc` по двойному клику).
+- `electron-builder.yml`, `.github/workflows/build-windows.yml`, `BUILD_WINDOWS.md` — конфигурация установщиков Windows (`Pistachio-IR-Setup-*.exe`) и macOS (`Pistachio-IR-*-arm64/x64.dmg`) и автосборка в GitHub Actions.
 
 ## Конвенции кода
 - **Стиль и визуальная дисциплина:** светлая лабораторная станция (клинический белый `#FFFFFF` графика, сланец `#F8FAFC` / `#F1F5F9`, 1px границы `#E2E8F0`, акцент `#1E6B3B`). Числовые значения, координаты и таблицы — строго `font-mono tabular-nums`.

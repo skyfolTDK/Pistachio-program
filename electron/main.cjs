@@ -75,7 +75,8 @@ function queueOrSendFiles(filePaths) {
 }
 
 function createMainWindow() {
-  const iconPath = path.join(__dirname, 'icon.ico');
+  const iconFile = process.platform === 'win32' ? 'icon.ico' : 'icon.png';
+  const iconPath = path.join(__dirname, iconFile);
 
   mainWindow = new BrowserWindow({
     width: 1380,
@@ -95,8 +96,48 @@ function createMainWindow() {
     },
   });
 
-  // Убираем системную полосу меню Electron — у Pistachio-IR есть собственная панель «Файл / Инструменты»
-  Menu.setApplicationMenu(null);
+  if (process.platform === 'darwin') {
+    // На macOS оставляем минимальное системное меню, чтобы работали Cmd+C / Cmd+V / Cmd+A / Cmd+Q
+    Menu.setApplicationMenu(
+      Menu.buildFromTemplate([
+        {
+          label: app.name,
+          submenu: [
+            { role: 'about', label: 'О программе Pistachio-IR' },
+            { type: 'separator' },
+            { role: 'hide', label: 'Скрыть Pistachio-IR' },
+            { role: 'hideOthers', label: 'Скрыть остальные' },
+            { role: 'unhide', label: 'Показать все' },
+            { type: 'separator' },
+            { role: 'quit', label: 'Выйти из Pistachio-IR' },
+          ],
+        },
+        {
+          label: 'Правка',
+          submenu: [
+            { role: 'undo', label: 'Отменить' },
+            { role: 'redo', label: 'Повторить' },
+            { type: 'separator' },
+            { role: 'cut', label: 'Вырезать' },
+            { role: 'copy', label: 'Копировать' },
+            { role: 'paste', label: 'Вставить' },
+            { role: 'selectAll', label: 'Выбрать всё' },
+          ],
+        },
+        {
+          label: 'Окно',
+          submenu: [
+            { role: 'minimize', label: 'Свернуть' },
+            { role: 'zoom', label: 'Изменить размер' },
+            { role: 'close', label: 'Закрыть окно' },
+          ],
+        },
+      ])
+    );
+  } else {
+    // На Windows/Linux убираем системную полосу меню Electron — у Pistachio-IR есть собственная панель «Файл / Инструменты»
+    Menu.setApplicationMenu(null);
+  }
 
   // Открываем внешние ссылки в системном браузере и запрещаем открытие произвольных окон
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -126,6 +167,17 @@ if (!gotLock) {
   app.quit();
 } else {
   pendingFilePaths = extractSpectrumPaths(process.argv.slice(1));
+
+  // Открытие файлов двойным кликом в Finder на macOS
+  app.on('open-file', (event, filePath) => {
+    event.preventDefault();
+    const incoming = extractSpectrumPaths([filePath]);
+    queueOrSendFiles(incoming);
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
+  });
 
   app.on('second-instance', (_event, commandLine) => {
     const incoming = extractSpectrumPaths(commandLine.slice(1));

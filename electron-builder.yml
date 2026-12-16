@@ -37,24 +37,35 @@ nsis:
   language: "1049"
   artifactName: "Pistachio-IR-Setup-${version}.exe"
 
+mac:
+  icon: electron/icon.png
+  category: public.app-category.education
+  identity: null
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+
+dmg:
+  artifactName: "Pistachio-IR-${version}-${arch}.dmg"
+
 fileAssociations:
   - ext: a2r
     name: Agilent MicroLab IR Spectrum
     description: ИК-спектр Agilent MicroLab (.a2r)
-    icon: electron/icon.ico
     role: Viewer
   - ext: dx
     name: JCAMP-DX IR Spectrum
     description: ИК-спектр JCAMP-DX (.dx)
-    icon: electron/icon.ico
     role: Viewer
   - ext: jdx
     name: JCAMP-DX IR Spectrum
     description: ИК-спектр JCAMP-DX (.jdx)
-    icon: electron/icon.ico
     role: Viewer
   - ext: spc
     name: Galactic SPC Spectrum
     description: ИК-спектр Galactic SPC (.spc)
-    icon: electron/icon.ico
     role: Viewer
