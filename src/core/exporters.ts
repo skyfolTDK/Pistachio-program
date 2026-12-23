@@ -1,6 +1,7 @@
 import JSZip from 'jszip';
-import type { PlotMode, Spectrum, ViewBounds } from './types';
+import { getLineDashPattern, type LineStyle, type PlotAnnotation, type PlotMode, type Spectrum, type ViewBounds } from './types';
 import { resampleToGrid } from './math/spectralMath';
+import { computeScaleBar, computeStackLayout } from './stackLayout';
 
 export function triggerBlobDownload(blob: Blob, fileName: string): void {
   const url = URL.createObjectURL(blob);
@@ -175,6 +176,87 @@ function escapeXml(str: string): string {
     .replace(/"/g, '&quot;');
 }
 
+function svgDashAttr(style: LineStyle | undefined, width: number): string {
+  const dash = getLineDashPattern(style, width);
+  return dash.length > 0 ? ` stroke-dasharray="${dash.join(',')}"` : '';
+}
+
+function appendRectAnnotationsSvg(
+  parts: string[],
+  annotations: PlotAnnotation[],
+  mapX: (wn: number) => number,
+  mapY: (val: number) => number
+): void {
+  for (const ann of annotations) {
+    if (ann.type !== 'rect') continue;
+    const rx1 = mapX(ann.x1);
+    const ry1 = mapY(ann.y1);
+    const rx2 = mapX(ann.x2);
+    const ry2 = mapY(ann.y2);
+    const rx = Math.min(rx1, rx2);
+    const ry = Math.min(ry1, ry2);
+    const rw = Math.abs(rx2 - rx1);
+    const rh = Math.abs(ry2 - ry1);
+    const fillAttr =
+      ann.fillOpacity > 0
+        ? `fill="${escapeXml(ann.color)}" fill-opacity="${ann.fillOpacity.toFixed(2)}"`
+        : 'fill="none"';
+    parts.push(
+      `<rect x="${rx.toFixed(2)}" y="${ry.toFixed(2)}" width="${rw.toFixed(2)}" height="${rh.toFixed(2)}" ${fillAttr} stroke="${escapeXml(ann.color)}" stroke-width="${ann.lineWidth.toFixed(2)}"${svgDashAttr(ann.lineStyle, ann.lineWidth)} />`
+    );
+  }
+}
+
+function appendForegroundAnnotationsSvg(
+  parts: string[],
+  annotations: PlotAnnotation[],
+  mapX: (wn: number) => number,
+  mapY: (val: number) => number,
+  fontFamily: string
+): void {
+  for (const ann of annotations) {
+    if (ann.type === 'line') {
+      const lx1 = mapX(ann.x1);
+      const ly1 = mapY(ann.y1);
+      const lx2 = mapX(ann.x2);
+      const ly2 = mapY(ann.y2);
+      parts.push(
+        `<line x1="${lx1.toFixed(2)}" y1="${ly1.toFixed(2)}" x2="${lx2.toFixed(2)}" y2="${ly2.toFixed(2)}" stroke="${escapeXml(ann.color)}" stroke-width="${ann.lineWidth.toFixed(2)}" stroke-linecap="round"${svgDashAttr(ann.lineStyle, ann.lineWidth)} />`
+      );
+      if (ann.arrowEnd) {
+        const dx = lx2 - lx1;
+        const dy = ly2 - ly1;
+        if (Math.hypot(dx, dy) > 4) {
+          const angle = Math.atan2(dy, dx);
+          const headLen = Math.max(8, ann.lineWidth * 4.5);
+          const ax1 = lx2 - headLen * Math.cos(angle - Math.PI / 6.5);
+          const ay1 = ly2 - headLen * Math.sin(angle - Math.PI / 6.5);
+          const ax2 = lx2 - headLen * Math.cos(angle + Math.PI / 6.5);
+          const ay2 = ly2 - headLen * Math.sin(angle + Math.PI / 6.5);
+          parts.push(
+            `<polygon points="${lx2.toFixed(2)},${ly2.toFixed(2)} ${ax1.toFixed(2)},${ay1.toFixed(2)} ${ax2.toFixed(2)},${ay2.toFixed(2)}" fill="${escapeXml(ann.color)}" />`
+          );
+        }
+      }
+    } else if (ann.type === 'text') {
+      const content = ann.text.trim();
+      if (!content) continue;
+      const tx = mapX(ann.x);
+      const ty = mapY(ann.y);
+      if (ann.background) {
+        const estW = Math.max(24, content.length * ann.fontSize * 0.62) + 8;
+        const estH = ann.fontSize + 6;
+        parts.push(
+          `<rect x="${(tx - 4).toFixed(2)}" y="${(ty - estH / 2).toFixed(2)}" width="${estW.toFixed(2)}" height="${estH.toFixed(2)}" fill="#FFFFFF" fill-opacity="0.9" />`
+        );
+      }
+      parts.push(
+        `<text x="${tx.toFixed(2)}" y="${ty.toFixed(2)}" dominant-baseline="central" font-family="${fontFamily}" font-size="${ann.fontSize}" font-weight="${ann.bold ? 600 : 400}" fill="${escapeXml(ann.color)}">${escapeXml(content)}</text>`
+      );
+    }
+  }
+}
+
 /**
  * Generate a clean publication-grade vector SVG of the current IR view.
  */
@@ -183,23 +265,60 @@ export function generatePublicationSVG(params: {
   bounds: ViewBounds;
   invertedX: boolean;
   plotMode: PlotMode;
+  stackAutoSpacing?: boolean;
   stackOffset: number;
+  stackScaleBar?: number | 'auto';
   normalizeView: boolean;
   showGrid: boolean;
   showPeaks: boolean;
+  showPeakAssignments?: boolean;
   showLegend: boolean;
+  annotations?: PlotAnnotation[];
   title?: string;
   width?: number;
   height?: number;
+  language?: 'ru' | 'en';
+  publicationStyle?: boolean;
+  lineWidth?: number;
+  overrideLineWidth?: boolean;
+  colorOverrides?: Record<string, string>;
 }): string {
   const W = params.width ?? 1200;
   const H = params.height ?? 680;
-  const pad = { top: params.title ? 52 : 28, right: 36, bottom: 58, left: 76 };
+  const isStack = params.plotMode === 'stack';
+  const lang = params.language ?? (params.publicationStyle ? 'en' : 'ru');
+  const isPub = params.publicationStyle ?? false;
+  const curveWidth = Math.max(0.5, Math.min(5, params.lineWidth ?? (isPub ? 1.8 : 1.65)));
+  const getCurveWidth = (sp: Spectrum) =>
+    params.overrideLineWidth
+      ? curveWidth
+      : Math.max(0.5, Math.min(5, sp.lineWidth ?? curveWidth));
+  const annotations = params.annotations ?? [];
+  const frameColor = isPub ? '#000000' : '#334155';
+  const textColor = isPub ? '#000000' : '#0F172A';
+  const tickColor = isPub ? '#000000' : '#334155';
+  const frameStrokeW = isPub ? 1.6 : 1.25;
+  const fontFamily = isPub
+    ? "Arial, Helvetica, 'Liberation Sans', sans-serif"
+    : "'IBM Plex Sans', Arial, sans-serif";
+  const monoFont = isPub
+    ? "Arial, Helvetica, 'Liberation Sans', sans-serif"
+    : "'IBM Plex Mono', monospace";
+
+  const pad = {
+    top: params.title ? (isPub ? 56 : 52) : isPub ? 26 : 28,
+    right: isPub ? 32 : 36,
+    bottom: isPub ? 66 : 58,
+    left: isStack ? (isPub ? 54 : 48) : isPub ? 86 : 76,
+  };
   const plotW = W - pad.left - pad.right;
   const plotH = H - pad.top - pad.bottom;
 
   const { bounds, invertedX, plotMode, stackOffset, normalizeView } = params;
+  const stackAutoSpacing = params.stackAutoSpacing ?? true;
+  const stackScaleBar = params.stackScaleBar ?? 'auto';
   const visible = params.spectra.filter((s) => s.visible);
+  const getColor = (sp: Spectrum) => params.colorOverrides?.[sp.id] ?? sp.color;
 
   const mapX = (wn: number) => {
     const t = (wn - bounds.xMin) / (bounds.xMax - bounds.xMin || 1);
@@ -211,30 +330,216 @@ export function generatePublicationSVG(params: {
   };
 
   const xTicks = niceTicks(bounds.xMin, bounds.xMax, 8);
-  const yTicks = niceTicks(bounds.yMin, bounds.yMax, 6);
   const primaryUnit = visible[0]?.yUnit ?? 'Abs';
+
+  const xAxisTitle = lang === 'en' ? 'Wavenumber (cm⁻¹)' : 'Волновое число (см⁻¹)';
   const yAxisTitle =
-    primaryUnit === '%T'
-      ? 'Пропускание (%T)'
-      : primaryUnit === 'T'
-        ? 'Пропускание (T)'
-        : primaryUnit === 'd1'
-          ? '1-я производная (dY/dν)'
-          : primaryUnit === 'd2'
-            ? '2-я производная (d²Y/dν²)'
-            : 'Поглощение (Abs)';
+    lang === 'en'
+      ? normalizeView
+        ? 'Normalized Intensity (a.u.)'
+        : primaryUnit === '%T'
+          ? 'Transmittance (%T)'
+          : primaryUnit === 'T'
+            ? 'Transmittance (T)'
+            : primaryUnit === 'd1'
+              ? '1st Derivative (dY/dν)'
+              : primaryUnit === 'd2'
+                ? '2nd Derivative (d²Y/dν²)'
+                : isPub
+                  ? 'Absorbance (a.u.)'
+                  : 'Absorbance (Abs)'
+      : normalizeView
+        ? isStack
+          ? 'Норм. интенсивность'
+          : 'Норм. интенсивность (0–1)'
+        : primaryUnit === '%T'
+          ? 'Пропускание (%T)'
+          : primaryUnit === 'T'
+            ? 'Пропускание (T)'
+            : primaryUnit === 'd1'
+              ? '1-я производная (dY/dν)'
+              : primaryUnit === 'd2'
+                ? '2-я производная (d²Y/dν²)'
+                : 'Поглощение (Abs)';
+
+  const axisFontSize = isPub ? 15 : 12;
+  const tickFontSize = isPub ? 12.5 : 11;
+  const labelFontSize = isPub ? 13 : 12;
 
   const parts: string[] = [
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="background:#FFFFFF;font-family:'IBM Plex Sans',Arial,sans-serif;">`,
-    `<defs><clipPath id="plot-clip"><rect x="${pad.left}" y="${pad.top}" width="${plotW}" height="${plotH}" /></clipPath></defs>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="background:#FFFFFF;font-family:${fontFamily};">`,
     `<rect x="0" y="0" width="${W}" height="${H}" fill="#FFFFFF" />`,
   ];
 
   if (params.title) {
     parts.push(
-      `<text x="${pad.left}" y="30" font-size="16" font-weight="600" fill="#0F172A">${escapeXml(params.title)}</text>`
+      `<text x="${(pad.left + plotW / 2).toFixed(1)}" y="${isPub ? 34 : 30}" text-anchor="middle" font-size="${isPub ? 17 : 16}" font-weight="600" fill="${textColor}">${escapeXml(params.title)}</text>`
     );
   }
+
+  if (plotMode === 'stack' && visible.length > 0) {
+    const layout = computeStackLayout(
+      visible,
+      normalizeView,
+      stackAutoSpacing,
+      stackOffset,
+      invertedX,
+      bounds.xMin,
+      bounds.xMax
+    );
+
+    parts.push(
+      `<defs><clipPath id="stack-plot-clip"><rect x="${pad.left}" y="${pad.top}" width="${plotW}" height="${plotH}" /></clipPath></defs>`
+    );
+
+    // Только вертикальные линии сетки по волновым числам (без горизонтальной сетки)
+    if (params.showGrid) {
+      for (const xt of xTicks) {
+        const px = mapX(xt);
+        parts.push(
+          `<line x1="${px.toFixed(1)}" y1="${pad.top}" x2="${px.toFixed(1)}" y2="${pad.top + plotH}" stroke="#E2E8F0" stroke-width="1" />`
+        );
+      }
+    }
+
+    parts.push(`<g clip-path="url(#stack-plot-clip)">`);
+
+    // Выделенные прямоугольные зоны под кривыми
+    appendRectAnnotationsSvg(parts, annotations, mapX, mapY);
+
+    // Кривые и пики в одном общем масштабе Y
+    for (const item of layout.ordered) {
+      const { spectrum: sp, transform: tr } = item;
+      const strokeColor = getColor(sp);
+      const sw = getCurveWidth(sp);
+      const getVal = (yVal: number) =>
+        (normalizeView ? (yVal - tr.rawMin) / tr.rawSpan : yVal) + tr.yOffset;
+
+      const step = Math.max(1, Math.floor(sp.x.length / 2200));
+      const dParts: string[] = [];
+      for (let i = 0; i < sp.x.length; i += step) {
+        const px = mapX(sp.x[i]);
+        const py = mapY(getVal(sp.y[i]));
+        dParts.push(`${i === 0 ? 'M' : 'L'}${px.toFixed(2)},${py.toFixed(2)}`);
+      }
+      parts.push(
+        `<path d="${dParts.join(' ')}" fill="none" stroke="${strokeColor}" stroke-width="${sw.toFixed(2)}" stroke-linejoin="round" stroke-linecap="round"${svgDashAttr(sp.lineStyle, sw)} />`
+      );
+
+      if (params.showPeaks && sp.peaks.length > 0) {
+        for (const pk of sp.peaks) {
+          if (pk.wavenumber < bounds.xMin || pk.wavenumber > bounds.xMax) continue;
+          const px = mapX(pk.wavenumber);
+          const py = mapY(getVal(pk.intensity));
+          const isT = sp.yUnit === '%T' || sp.yUnit === 'T';
+          const shortTag = params.showPeakAssignments ? (pk.shortAssignment || '').trim() : '';
+          const labelY = isT
+            ? Math.min(pad.top + plotH - (shortTag ? 18 : 8), py + 17)
+            : Math.max(pad.top + (shortTag ? 25 : 16), py - 10);
+          parts.push(
+            `<line x1="${px.toFixed(1)}" y1="${py.toFixed(1)}" x2="${px.toFixed(1)}" y2="${(isT ? py + 6 : py - 5).toFixed(1)}" stroke="${strokeColor}" stroke-width="1" />`,
+            `<text x="${px.toFixed(1)}" y="${labelY.toFixed(1)}" text-anchor="middle" font-family="${monoFont}" font-size="${isPub ? 10.5 : 10}" fill="${textColor}">${Math.round(pk.wavenumber)}</text>`
+          );
+          if (shortTag) {
+            const tagY = isT ? labelY + 12 : labelY - 11;
+            parts.push(
+              `<text x="${px.toFixed(1)}" y="${tagY.toFixed(1)}" text-anchor="middle" font-family="${fontFamily}" font-size="${isPub ? 10 : 9.5}" font-weight="600" fill="${strokeColor}">${escapeXml(shortTag)}</text>`
+            );
+          }
+        }
+      }
+    }
+
+    // Калиброванный вертикальный масштабный отрезок слева внутри поля графика
+    const scaleBar = computeScaleBar({
+      ySpan: bounds.yMax - bounds.yMin,
+      plotH,
+      unit: layout.primaryUnit,
+      normalizeView,
+      preference: stackScaleBar,
+      lang,
+    });
+    const barX = pad.left + 24;
+    const barTop = pad.top + 20;
+    const barBottom = barTop + scaleBar.barPx;
+    const barMidY = (barTop + barBottom) / 2;
+    const approxLabelW = scaleBar.label.length * (isPub ? 8.2 : 7.5) + 18;
+    const boxRight = barX + 12 + approxLabelW;
+
+    parts.push(
+      `<rect x="${(barX - 9).toFixed(1)}" y="${(barTop - 7).toFixed(1)}" width="${(boxRight - (barX - 9)).toFixed(1)}" height="${(scaleBar.barPx + 14).toFixed(1)}" fill="#FFFFFF" fill-opacity="0.92" />`,
+      `<line x1="${barX.toFixed(1)}" y1="${barTop.toFixed(1)}" x2="${barX.toFixed(1)}" y2="${barBottom.toFixed(1)}" stroke="${frameColor}" stroke-width="${isPub ? 2 : 1.8}" />`,
+      `<line x1="${(barX - 5.5).toFixed(1)}" y1="${barTop.toFixed(1)}" x2="${(barX + 5.5).toFixed(1)}" y2="${barTop.toFixed(1)}" stroke="${frameColor}" stroke-width="${isPub ? 1.8 : 1.6}" />`,
+      `<line x1="${(barX - 5.5).toFixed(1)}" y1="${barBottom.toFixed(1)}" x2="${(barX + 5.5).toFixed(1)}" y2="${barBottom.toFixed(1)}" stroke="${frameColor}" stroke-width="${isPub ? 1.8 : 1.6}" />`,
+      `<text x="${(barX + 12).toFixed(1)}" y="${(barMidY + 4.5).toFixed(1)}" font-family="${monoFont}" font-size="${isPub ? 13 : 12}" font-weight="600" fill="${textColor}">${escapeXml(scaleBar.label)}</text>`
+    );
+
+    // Подписи у каждой кривой
+    if (params.showLegend) {
+      let prevLabelBottom = pad.top + 8;
+      for (const item of layout.ordered) {
+        const { spectrum: sp, transform: tr } = item;
+        const strokeColor = getColor(sp);
+        let labelCenterY = mapY(tr.leftAnchorY) - 13;
+        labelCenterY = Math.max(pad.top + 15, Math.min(pad.top + plotH - 13, labelCenterY));
+        if (labelCenterY - 10 < prevLabelBottom) {
+          labelCenterY = Math.min(pad.top + plotH - 13, prevLabelBottom + 12);
+        }
+        prevLabelBottom = labelCenterY + 10;
+
+        const overlapsScaleBar = labelCenterY + 11 >= barTop - 8 && labelCenterY - 11 <= barBottom + 10;
+        const lx = overlapsScaleBar ? boxRight + 12 : pad.left + 16;
+        const approxNameW = Math.min(360, sp.name.length * (isPub ? 7.6 : 7) + 32);
+
+        const swatchW = Math.max(2, getCurveWidth(sp));
+        parts.push(
+          `<rect x="${(lx - 4).toFixed(1)}" y="${(labelCenterY - 10).toFixed(1)}" width="${approxNameW.toFixed(1)}" height="20" fill="#FFFFFF" fill-opacity="0.9" />`,
+          `<line x1="${lx.toFixed(1)}" y1="${labelCenterY.toFixed(1)}" x2="${(lx + 18).toFixed(1)}" y2="${labelCenterY.toFixed(1)}" stroke="${strokeColor}" stroke-width="${swatchW.toFixed(2)}"${svgDashAttr(sp.lineStyle, swatchW)} />`,
+          `<text x="${(lx + 24).toFixed(1)}" y="${(labelCenterY + 4.5).toFixed(1)}" font-size="${labelFontSize}" font-weight="600" fill="${textColor}">${escapeXml(sp.name)}</text>`
+        );
+      }
+    }
+
+    // Пользовательские линии, стрелки и текстовые подписи поверх кривых
+    appendForegroundAnnotationsSvg(parts, annotations, mapX, mapY, fontFamily);
+
+    parts.push(`</g>`);
+
+    // Замкнутая внешняя прямоугольная рамка поверх кривых (чистые углы для публикации)
+    parts.push(
+      `<rect x="${pad.left}" y="${pad.top}" width="${plotW}" height="${plotH}" fill="none" stroke="${frameColor}" stroke-width="${frameStrokeW}" />`
+    );
+
+    // Единая нижняя ось X (+ верхние риски внутрь в стиле публикаций)
+    const bottomY = pad.top + plotH;
+    for (const xt of xTicks) {
+      const px = mapX(xt);
+      if (px < pad.left - 0.5 || px > pad.left + plotW + 0.5) continue;
+      if (isPub) {
+        parts.push(
+          `<line x1="${px.toFixed(1)}" y1="${bottomY.toFixed(1)}" x2="${px.toFixed(1)}" y2="${(bottomY - 6).toFixed(1)}" stroke="${frameColor}" stroke-width="1.3" />`,
+          `<line x1="${px.toFixed(1)}" y1="${pad.top.toFixed(1)}" x2="${px.toFixed(1)}" y2="${(pad.top + 6).toFixed(1)}" stroke="${frameColor}" stroke-width="1.2" />`,
+          `<text x="${px.toFixed(1)}" y="${(bottomY + 21).toFixed(1)}" text-anchor="middle" font-family="${monoFont}" font-size="${tickFontSize}" fill="${tickColor}">${Math.round(xt)}</text>`
+        );
+      } else {
+        parts.push(
+          `<line x1="${px.toFixed(1)}" y1="${bottomY.toFixed(1)}" x2="${px.toFixed(1)}" y2="${(bottomY + 5).toFixed(1)}" stroke="${frameColor}" stroke-width="1.2" />`,
+          `<text x="${px.toFixed(1)}" y="${(bottomY + 20).toFixed(1)}" text-anchor="middle" font-family="${monoFont}" font-size="${tickFontSize}" fill="${tickColor}">${Math.round(xt)}</text>`
+        );
+      }
+    }
+    parts.push(
+      `<text x="${(pad.left + plotW / 2).toFixed(1)}" y="${H - 16}" text-anchor="middle" font-size="${axisFontSize}" font-weight="600" fill="${textColor}">${escapeXml(xAxisTitle)}</text>`,
+      `<text x="${isPub ? 24 : 20}" y="${(pad.top + plotH / 2).toFixed(1)}" transform="rotate(-90 ${isPub ? 24 : 20} ${(pad.top + plotH / 2).toFixed(1)})" text-anchor="middle" font-size="${axisFontSize}" font-weight="600" fill="${textColor}">${escapeXml(yAxisTitle)}</text>`,
+      `</svg>`
+    );
+    return parts.join('\n');
+  }
+
+  const yTicks = niceTicks(bounds.yMin, bounds.yMax, 6);
+  parts.push(
+    `<defs><clipPath id="plot-clip"><rect x="${pad.left}" y="${pad.top}" width="${plotW}" height="${plotH}" /></clipPath></defs>`
+  );
 
   // Gridlines
   if (params.showGrid) {
@@ -248,12 +553,13 @@ export function generatePublicationSVG(params: {
     }
   }
 
-  // Plot frame
-  parts.push(`<rect x="${pad.left}" y="${pad.top}" width="${plotW}" height="${plotH}" fill="none" stroke="#334155" stroke-width="1.2" />`);
-
   // Curves inside clip path
   parts.push(`<g clip-path="url(#plot-clip)">`);
-  visible.forEach((sp, idx) => {
+  appendRectAnnotationsSvg(parts, annotations, mapX, mapY);
+
+  visible.forEach((sp) => {
+    const strokeColor = getColor(sp);
+    const sw = getCurveWidth(sp);
     let minY = Infinity;
     let maxY = -Infinity;
     if (normalizeView) {
@@ -263,11 +569,8 @@ export function generatePublicationSVG(params: {
       }
     }
     const spanY = maxY - minY || 1;
-    const offset = plotMode === 'stack' ? idx * stackOffset : 0;
+    const getVal = (yVal: number) => (normalizeView ? (yVal - minY) / spanY : yVal);
 
-    const getVal = (yVal: number) => (normalizeView ? (yVal - minY) / spanY : yVal) + offset;
-
-    // Decimate smoothly if huge number of points for compact SVG
     const step = Math.max(1, Math.floor(sp.x.length / 2200));
     const dParts: string[] = [];
     for (let i = 0; i < sp.x.length; i += step) {
@@ -275,7 +578,9 @@ export function generatePublicationSVG(params: {
       const py = mapY(getVal(sp.y[i]));
       dParts.push(`${i === 0 ? 'M' : 'L'}${px.toFixed(2)},${py.toFixed(2)}`);
     }
-    parts.push(`<path d="${dParts.join(' ')}" fill="none" stroke="${sp.color}" stroke-width="1.6" stroke-linejoin="round" />`);
+    parts.push(
+      `<path d="${dParts.join(' ')}" fill="none" stroke="${strokeColor}" stroke-width="${sw.toFixed(2)}" stroke-linejoin="round" stroke-linecap="round"${svgDashAttr(sp.lineStyle, sw)} />`
+    );
 
     // Peak annotations
     if (params.showPeaks && sp.peaks.length > 0) {
@@ -284,55 +589,91 @@ export function generatePublicationSVG(params: {
         const px = mapX(pk.wavenumber);
         const py = mapY(getVal(pk.intensity));
         const isT = sp.yUnit === '%T' || sp.yUnit === 'T';
+        const shortTag = params.showPeakAssignments ? (pk.shortAssignment || '').trim() : '';
         const labelY = isT ? py + 18 : py - 10;
         parts.push(
-          `<line x1="${px.toFixed(1)}" y1="${py.toFixed(1)}" x2="${px.toFixed(1)}" y2="${(isT ? py + 7 : py - 5).toFixed(1)}" stroke="${sp.color}" stroke-width="1" />`,
-          `<text x="${px.toFixed(1)}" y="${labelY.toFixed(1)}" text-anchor="middle" font-family="'IBM Plex Mono',monospace" font-size="10" fill="#1E293B">${Math.round(pk.wavenumber)}</text>`
+          `<line x1="${px.toFixed(1)}" y1="${py.toFixed(1)}" x2="${px.toFixed(1)}" y2="${(isT ? py + 7 : py - 5).toFixed(1)}" stroke="${strokeColor}" stroke-width="1" />`,
+          `<text x="${px.toFixed(1)}" y="${labelY.toFixed(1)}" text-anchor="middle" font-family="${monoFont}" font-size="${isPub ? 10.5 : 10}" fill="${textColor}">${Math.round(pk.wavenumber)}</text>`
         );
+        if (shortTag) {
+          const tagY = isT ? labelY + 12 : labelY - 11;
+          parts.push(
+            `<text x="${px.toFixed(1)}" y="${tagY.toFixed(1)}" text-anchor="middle" font-family="${fontFamily}" font-size="${isPub ? 10 : 9.5}" font-weight="600" fill="${strokeColor}">${escapeXml(shortTag)}</text>`
+          );
+        }
       }
     }
   });
+
+  appendForegroundAnnotationsSvg(parts, annotations, mapX, mapY, fontFamily);
   parts.push(`</g>`);
+
+  // Замкнутая внешняя прямоугольная рамка
+  parts.push(
+    `<rect x="${pad.left}" y="${pad.top}" width="${plotW}" height="${plotH}" fill="none" stroke="${frameColor}" stroke-width="${frameStrokeW}" />`
+  );
 
   // X ticks and label
   for (const xt of xTicks) {
     const px = mapX(xt);
-    parts.push(
-      `<line x1="${px.toFixed(1)}" y1="${pad.top + plotH}" x2="${px.toFixed(1)}" y2="${pad.top + plotH + 5}" stroke="#334155" stroke-width="1.2" />`,
-      `<text x="${px.toFixed(1)}" y="${pad.top + plotH + 20}" text-anchor="middle" font-family="'IBM Plex Mono',monospace" font-size="11" fill="#334155">${Math.round(xt)}</text>`
-    );
+    if (px < pad.left - 0.5 || px > pad.left + plotW + 0.5) continue;
+    if (isPub) {
+      parts.push(
+        `<line x1="${px.toFixed(1)}" y1="${pad.top + plotH}" x2="${px.toFixed(1)}" y2="${pad.top + plotH - 6}" stroke="${frameColor}" stroke-width="1.3" />`,
+        `<line x1="${px.toFixed(1)}" y1="${pad.top}" x2="${px.toFixed(1)}" y2="${pad.top + 6}" stroke="${frameColor}" stroke-width="1.2" />`,
+        `<text x="${px.toFixed(1)}" y="${pad.top + plotH + 21}" text-anchor="middle" font-family="${monoFont}" font-size="${tickFontSize}" fill="${tickColor}">${Math.round(xt)}</text>`
+      );
+    } else {
+      parts.push(
+        `<line x1="${px.toFixed(1)}" y1="${pad.top + plotH}" x2="${px.toFixed(1)}" y2="${pad.top + plotH + 5}" stroke="${frameColor}" stroke-width="1.2" />`,
+        `<text x="${px.toFixed(1)}" y="${pad.top + plotH + 20}" text-anchor="middle" font-family="${monoFont}" font-size="${tickFontSize}" fill="${tickColor}">${Math.round(xt)}</text>`
+      );
+    }
   }
   parts.push(
-    `<text x="${(pad.left + plotW / 2).toFixed(1)}" y="${H - 14}" text-anchor="middle" font-size="12" font-weight="600" fill="#0F172A">Волновое число (см⁻¹)</text>`
+    `<text x="${(pad.left + plotW / 2).toFixed(1)}" y="${H - 16}" text-anchor="middle" font-size="${axisFontSize}" font-weight="600" fill="${textColor}">${escapeXml(xAxisTitle)}</text>`
   );
 
   // Y ticks and label
   for (const yt of yTicks) {
     const py = mapY(yt);
-    parts.push(
-      `<line x1="${pad.left - 5}" y1="${py.toFixed(1)}" x2="${pad.left}" y2="${py.toFixed(1)}" stroke="#334155" stroke-width="1.2" />`,
-      `<text x="${pad.left - 10}" y="${(py + 4).toFixed(1)}" text-anchor="end" font-family="'IBM Plex Mono',monospace" font-size="11" fill="#334155">${Number(yt.toPrecision(3))}</text>`
-    );
+    if (py < pad.top - 0.5 || py > pad.top + plotH + 0.5) continue;
+    const labelStr = Math.abs(yt) < 1e-6 ? '0' : Number(yt.toPrecision(3)).toString();
+    if (isPub) {
+      parts.push(
+        `<line x1="${pad.left}" y1="${py.toFixed(1)}" x2="${pad.left + 6}" y2="${py.toFixed(1)}" stroke="${frameColor}" stroke-width="1.3" />`,
+        `<line x1="${pad.left + plotW}" y1="${py.toFixed(1)}" x2="${pad.left + plotW - 6}" y2="${py.toFixed(1)}" stroke="${frameColor}" stroke-width="1.2" />`,
+        `<text x="${pad.left - 10}" y="${(py + 4.5).toFixed(1)}" text-anchor="end" font-family="${monoFont}" font-size="${tickFontSize}" fill="${tickColor}">${labelStr}</text>`
+      );
+    } else {
+      parts.push(
+        `<line x1="${pad.left - 5}" y1="${py.toFixed(1)}" x2="${pad.left}" y2="${py.toFixed(1)}" stroke="${frameColor}" stroke-width="1.2" />`,
+        `<text x="${pad.left - 10}" y="${(py + 4).toFixed(1)}" text-anchor="end" font-family="${monoFont}" font-size="${tickFontSize}" fill="${tickColor}">${labelStr}</text>`
+      );
+    }
   }
   parts.push(
-    `<text x="20" y="${(pad.top + plotH / 2).toFixed(1)}" transform="rotate(-90 20 ${(pad.top + plotH / 2).toFixed(1)})" text-anchor="middle" font-size="12" font-weight="600" fill="#0F172A">${escapeXml(yAxisTitle)}</text>`
+    `<text x="${isPub ? 24 : 20}" y="${(pad.top + plotH / 2).toFixed(1)}" transform="rotate(-90 ${isPub ? 24 : 20} ${(pad.top + plotH / 2).toFixed(1)})" text-anchor="middle" font-size="${axisFontSize}" font-weight="600" fill="${textColor}">${escapeXml(yAxisTitle)}</text>`
   );
 
   // Legend
   if (params.showLegend && visible.length > 0) {
-    const lx = pad.left + 14;
-    let ly = pad.top + 16;
-    const boxW = Math.min(340, Math.max(180, ...visible.map((s) => s.name.length * 7 + 36)));
-    const boxH = visible.length * 20 + 14;
+    const lx = pad.left + 16;
+    let ly = pad.top + 20;
+    const rowStep = isPub ? 22 : 20;
+    const boxW = Math.min(360, Math.max(180, ...visible.map((s) => s.name.length * (isPub ? 7.6 : 7) + 42)));
+    const boxH = visible.length * rowStep + 14;
     parts.push(
-      `<rect x="${lx - 8}" y="${ly - 12}" width="${boxW}" height="${boxH}" fill="#FFFFFF" fill-opacity="0.92" stroke="#CBD5E1" stroke-width="1" />`
+      `<rect x="${lx - 8}" y="${ly - 13}" width="${boxW}" height="${boxH}" fill="#FFFFFF" fill-opacity="0.92" stroke="${isPub ? '#000000' : '#CBD5E1'}" stroke-width="${isPub ? 1 : 1}" />`
     );
     for (const sp of visible) {
+      const strokeColor = getColor(sp);
+      const swatchW = Math.max(1.8, getCurveWidth(sp));
       parts.push(
-        `<line x1="${lx}" y1="${ly}" x2="${lx + 18}" y2="${ly}" stroke="${sp.color}" stroke-width="2.2" />`,
-        `<text x="${lx + 26}" y="${ly + 4}" font-size="11" fill="#0F172A">${escapeXml(sp.name)}</text>`
+        `<line x1="${lx}" y1="${ly}" x2="${lx + 24}" y2="${ly}" stroke="${strokeColor}" stroke-width="${swatchW.toFixed(2)}"${svgDashAttr(sp.lineStyle, swatchW)} />`,
+        `<text x="${lx + 32}" y="${ly + 4}" font-size="${labelFontSize}" fill="${textColor}">${escapeXml(sp.name)}</text>`
       );
-      ly += 20;
+      ly += rowStep;
     }
   }
 

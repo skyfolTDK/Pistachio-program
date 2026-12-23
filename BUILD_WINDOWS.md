@@ -1,8 +1,8 @@
 # Сборка установщиков Windows (.exe) и macOS (.dmg) для Pistachio-IR
 
 Проект настроен под Electron + `electron-builder` для обеих систем:
-- **Windows (x64):** установщик NSIS `Pistachio-IR-Setup-1.0.0.exe` (русский мастер установки, выбор папки, ярлыки, ассоциации `.a2r`, `.dx`, `.jdx`, `.spc`).
-- **macOS (Apple Silicon `arm64` и Intel `x64`):** образы `Pistachio-IR-1.0.0-arm64.dmg` (M1/M2/M3/M4) и `Pistachio-IR-1.0.0-x64.dmg` (Intel), поддержка открытия `.a2r`/`.dx`/`.spc` двойным кликом в Finder.
+- **Windows (x64):** установщик NSIS `Pistachio-IR-Setup-1.1.0.exe` (русский мастер установки, выбор папки, ярлыки, ассоциации `.a2r`, `.dx`, `.jdx`, `.spc`).
+- **macOS (Apple Silicon `arm64` и Intel `x64`):** образы `Pistachio-IR-1.1.0-arm64.dmg` (M1/M2/M3/M4) и `Pistachio-IR-1.1.0-x64.dmg` (Intel), поддержка открытия `.a2r`/`.dx`/`.spc` двойным кликом в Finder.
 
 ---
 
@@ -11,8 +11,8 @@
 1. Отправьте обновления проекта в GitHub.
 2. Откройте вкладку **Actions** → **Build Desktop Installers (Windows & macOS)**.
 3. После завершения сборки внизу в блоке **Artifacts** появятся два архива:
-   - **Pistachio-IR-Windows-Installer** → `Pistachio-IR-Setup-1.0.0.exe`
-   - **Pistachio-IR-macOS-Installers** → `Pistachio-IR-1.0.0-arm64.dmg` (для Mac на чипах M1–M4) и `Pistachio-IR-1.0.0-x64.dmg` (для Intel Mac).
+   - **Pistachio-IR-Windows-Installer** → `Pistachio-IR-Setup-1.1.0.exe`
+   - **Pistachio-IR-macOS-Installers** → `Pistachio-IR-1.1.0-arm64.dmg` (для Mac на чипах M1–M4) и `Pistachio-IR-1.1.0-x64.dmg` (для Intel Mac).
 
 ### Первый запуск на macOS (без платной подписи Apple Developer)
 

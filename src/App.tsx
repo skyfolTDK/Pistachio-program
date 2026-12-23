@@ -13,11 +13,19 @@ import {
   ChevronDown,
   ChevronRight,
   Check,
+  MousePointer2,
+  Square,
+  Minus,
+  Type,
 } from 'lucide-react';
 import type {
   ActiveSection,
+  AnnotationStyleDefaults,
   BottomTab,
   CursorTool,
+  LineStyle,
+  Peak,
+  PlotAnnotation,
   PlotMode,
   PreviewOverlay,
   ProcessCategory,
@@ -48,16 +56,38 @@ import { IRCanvasPlot } from './components/IRCanvasPlot';
 import { SpectraSidebar } from './components/SpectraSidebar';
 import { BottomAnalysisTray } from './components/BottomAnalysisTray';
 import { BatchA2RView } from './components/BatchA2RView';
+import { CompoundLibraryView } from './components/CompoundLibraryView';
 import { A2RInspectorModal } from './components/A2RInspectorModal';
 import { ExportModal } from './components/ExportModal';
 import { PistachioIcon } from './components/PistachioIcon';
 import { APP_THEMES, THEME_STORAGE_KEY, getThemeById, loadSavedThemeId, type ThemeId } from './core/themes';
+import {
+  BUILTIN_COMPOUNDS,
+  createSpectrumFromCompound,
+  loadCustomCompounds,
+  saveCustomCompounds,
+  type ReferenceCompound,
+} from './core/irDatabase';
+import {
+  computeStackLayout,
+  formatScaleValue,
+  formatUnitShort,
+  getScaleBarPresets,
+} from './core/stackLayout';
+import {
+  I18nProvider,
+  translateThemeDesc,
+  translateThemeName,
+  useI18n,
+} from './core/i18n';
 
 function computeFullBounds(
   spectra: Spectrum[],
   plotMode: PlotMode,
+  stackAutoSpacing: boolean,
   stackOffset: number,
-  normalizeView: boolean
+  normalizeView: boolean,
+  invertedX: boolean
 ): ViewBounds {
   const visible = spectra.filter((s) => s.visible && s.x.length > 0);
   if (visible.length === 0) {
@@ -66,20 +96,31 @@ function computeFullBounds(
 
   let xMin = Infinity;
   let xMax = -Infinity;
+  visible.forEach((sp) => {
+    if (sp.x[0] < xMin) xMin = sp.x[0];
+    if (sp.x[sp.x.length - 1] > xMax) xMax = sp.x[sp.x.length - 1];
+  });
+
+  if (plotMode === 'stack') {
+    const layout = computeStackLayout(visible, normalizeView, stackAutoSpacing, stackOffset, invertedX, xMin, xMax);
+    return {
+      xMin,
+      xMax,
+      yMin: layout.yMin,
+      yMax: layout.yMax,
+    };
+  }
+
   let yMin = Infinity;
   let yMax = -Infinity;
 
-  visible.forEach((sp, idx) => {
-    if (sp.x[0] < xMin) xMin = sp.x[0];
-    if (sp.x[sp.x.length - 1] > xMax) xMax = sp.x[sp.x.length - 1];
-
-    const offset = plotMode === 'stack' ? idx * stackOffset : 0;
+  visible.forEach((sp) => {
     if (normalizeView) {
-      if (offset < yMin) yMin = offset;
-      if (1 + offset > yMax) yMax = 1 + offset;
+      if (0 < yMin) yMin = 0;
+      if (1 > yMax) yMax = 1;
     } else {
       for (let i = 0; i < sp.y.length; i++) {
-        const v = sp.y[i] + offset;
+        const v = sp.y[i];
         if (v < yMin) yMin = v;
         if (v > yMax) yMax = v;
       }
@@ -95,7 +136,8 @@ function computeFullBounds(
   };
 }
 
-export default function App() {
+function AppWorkspace() {
+  const { lang, setLang, t } = useI18n();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [activeSection, setActiveSection] = useState<ActiveSection>('spectra');
@@ -104,13 +146,23 @@ export default function App() {
 
   // Plot configuration
   const [plotMode, setPlotMode] = useState<PlotMode>('overlay');
-  const [stackOffset, setStackOffset] = useState(0.5);
+  const [stackAutoSpacing, setStackAutoSpacing] = useState(true);
+  const [stackOffset, setStackOffset] = useState(20);
+  const [stackScaleBar, setStackScaleBar] = useState<number | 'auto'>('auto');
   const [normalizeView, setNormalizeView] = useState(false);
   const [invertedX, setInvertedX] = useState(true);
   const [showGrid, setShowGrid] = useState(true);
   const [showPeaks, setShowPeaks] = useState(true);
+  const [showPeakAssignments, setShowPeakAssignments] = useState(true);
   const [cursorTool, setCursorTool] = useState<CursorTool>('zoom');
   const [customBounds, setCustomBounds] = useState<ViewBounds | null>(null);
+
+  // Пользовательская + встроенная база ИК-соединений
+  const [customCompounds, setCustomCompounds] = useState<ReferenceCompound[]>(loadCustomCompounds);
+  const allCompounds = useMemo(
+    () => [...BUILTIN_COMPOUNDS, ...customCompounds],
+    [customCompounds]
+  );
 
   // Состояние панели инструментов, выпадающих меню и темы оформления
   const [activeTool, setActiveTool] = useState<ProcessCategory | null>(null);
@@ -121,8 +173,20 @@ export default function App() {
   const menuBarRef = useRef<HTMLDivElement>(null);
   const [previewOverlay, setPreviewOverlay] = useState<PreviewOverlay | null>(null);
   const [baselineAnchors, setBaselineAnchors] = useState<number[]>([]);
+  const [annotations, setAnnotations] = useState<PlotAnnotation[]>([]);
+  const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null);
+  const [annotationDefaults, setAnnotationDefaults] = useState<AnnotationStyleDefaults>({
+    color: '#DC2626',
+    lineWidth: 1.8,
+    lineStyle: 'dashed',
+    fillOpacity: 0.1,
+    arrowEnd: true,
+    fontSize: 13,
+    bold: true,
+    background: true,
+  });
   const [integralBaselineMode, setIntegralBaselineMode] = useState<'linear' | 'zero'>('linear');
-  const [bottomTab, setBottomTab] = useState<BottomTab>('peaks');
+  const [bottomTab, setBottomTab] = useState<BottomTab>('predict');
   const [trayCollapsed, setTrayCollapsed] = useState(false);
 
   // Применяем выбранную тему оформления к корню документа и сохраняем в localStorage
@@ -174,9 +238,33 @@ export default function App() {
     [spectra, activeSpectrumId]
   );
 
+  const stackMeta = useMemo(() => {
+    const visible = spectra.filter((s) => s.visible && s.x.length > 0);
+    const layout = computeStackLayout(visible, normalizeView, true, stackOffset, invertedX);
+    const scaleUnit = activeSpectrum?.yUnit ?? layout.primaryUnit;
+    return {
+      autoAverageStep: layout.autoAverageStep,
+      unit: scaleUnit,
+      unitShort: formatUnitShort(scaleUnit, normalizeView, lang),
+      presets: getScaleBarPresets(scaleUnit, normalizeView),
+      inputStep: normalizeView
+        ? 0.1
+        : scaleUnit === '%T'
+          ? 5
+          : scaleUnit === 'Abs' || scaleUnit === 'T'
+            ? 0.05
+            : Math.max(0.001, Number((layout.autoAverageStep / 10).toPrecision(1))),
+    };
+  }, [spectra, normalizeView, stackOffset, invertedX, activeSpectrum, lang]);
+
+  // Сбрасываем выбранный фиксированный калибр при смене единиц оси Y или нормализации
+  useEffect(() => {
+    setStackScaleBar('auto');
+  }, [stackMeta.unit, normalizeView]);
+
   const fullBounds = useMemo(
-    () => computeFullBounds(spectra, plotMode, stackOffset, normalizeView),
-    [spectra, plotMode, stackOffset, normalizeView]
+    () => computeFullBounds(spectra, plotMode, stackAutoSpacing, stackOffset, normalizeView, invertedX),
+    [spectra, plotMode, stackAutoSpacing, stackOffset, normalizeView, invertedX]
   );
 
   const bounds = customBounds ?? fullBounds;
@@ -213,7 +301,10 @@ export default function App() {
           });
         } catch (err) {
           allWarnings.push(
-            `Не удалось открыть «${file.name}»: ${err instanceof Error ? err.message : 'ошибка чтения'}`
+            t(
+              `Не удалось открыть «${file.name}»: ${err instanceof Error ? err.message : 'ошибка чтения'}`,
+              `Failed to open "${file.name}": ${err instanceof Error ? err.message : 'read error'}`
+            )
           );
         }
       }
@@ -222,7 +313,7 @@ export default function App() {
         setSpectra((prev) => [...prev, ...added]);
         setActiveSpectrumId(added[0].id);
         setCustomBounds(null);
-        if (activeSection === 'batch') setActiveSection('spectra');
+        if (activeSection === 'batch' || activeSection === 'library') setActiveSection('spectra');
       }
 
       if (allWarnings.length > 0) {
@@ -230,13 +321,16 @@ export default function App() {
       } else if (added.length > 0) {
         showToast(
           added.length === 1
-            ? `Загружен спектр «${added[0].name}» (${added[0].x.length} точек)`
-            : `Загружено спектров: ${added.length}`,
+            ? t(
+                `Загружен спектр «${added[0].name}» (${added[0].x.length} точек)`,
+                `Loaded spectrum "${added[0].name}" (${added[0].x.length} pts)`
+              )
+            : t(`Загружено спектров: ${added.length}`, `Loaded spectra: ${added.length}`),
           'info'
         );
       }
     },
-    [spectra.length, activeSection, showToast]
+    [spectra.length, activeSection, showToast, t]
   );
 
   // Открытие файлов по двойному клику в Windows при запуске внутри Electron
@@ -265,7 +359,13 @@ export default function App() {
     setActiveSpectrumId(demos[0].id);
     setCustomBounds(null);
     setActiveSection('spectra');
-    showToast('Загружены демонстрационные ИК-спектры (Полистирол и Аспирин).', 'info');
+    showToast(
+      t(
+        'Загружены демонстрационные ИК-спектры (Полистирол и Аспирин).',
+        'Loaded sample FTIR spectra (Polystyrene & Aspirin).'
+      ),
+      'info'
+    );
   };
 
   // Helper: get target spectrum IDs for batch operations (all selected, or active if none selected)
@@ -310,12 +410,15 @@ export default function App() {
           })
         );
         setCustomBounds(null);
-        showToast(`Применено: ${label}`, 'info');
+        showToast(t(`Применено: ${label}`, `Applied: ${label}`), 'info');
       } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Ошибка обработки спектра', 'warn');
+        showToast(
+          err instanceof Error ? err.message : t('Ошибка обработки спектра', 'Spectrum processing error'),
+          'warn'
+        );
       }
     },
-    [getTargetIds, showToast]
+    [getTargetIds, showToast, t]
   );
 
   const handleUndoSpectrum = (id: string) => {
@@ -362,7 +465,7 @@ export default function App() {
     const copy: Spectrum = {
       ...src,
       id: nextId,
-      name: `${src.name} (копия)`,
+      name: `${src.name} (${t('копия', 'copy')})`,
       color: SCIENTIFIC_PALETTE[spectra.length % SCIENTIFIC_PALETTE.length],
       x: src.x.slice(),
       y: src.y.slice(),
@@ -386,6 +489,66 @@ export default function App() {
     });
   };
 
+  const handleMoveSpectrum = (id: string, direction: 'up' | 'down') => {
+    setSpectra((prev) => {
+      const idx = prev.findIndex((s) => s.id === id);
+      if (idx === -1) return prev;
+      const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+      if (targetIdx < 0 || targetIdx >= prev.length) return prev;
+      const next = [...prev];
+      const [item] = next.splice(idx, 1);
+      next.splice(targetIdx, 0, item);
+      return next;
+    });
+  };
+
+  const handleChangeSpectrumColor = (id: string, color: string) => {
+    setSpectra((prev) => prev.map((s) => (s.id === id ? { ...s, color } : s)));
+  };
+
+  const handleRenameSpectrum = (id: string, name: string) => {
+    setSpectra((prev) => prev.map((s) => (s.id === id ? { ...s, name } : s)));
+  };
+
+  const handleUpdateSpectrumStyle = (
+    id: string,
+    patch: { color?: string; lineWidth?: number; lineStyle?: LineStyle }
+  ) => {
+    setSpectra((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
+  };
+
+  const handleApplyColorsBatch = (colors: Record<string, string>) => {
+    setSpectra((prev) => prev.map((s) => (colors[s.id] ? { ...s, color: colors[s.id] } : s)));
+    showToast(
+      t('Цвета линий применены к рабочему графику.', 'Line colors applied to workspace plot.'),
+      'info'
+    );
+  };
+
+  const handleAddAnnotation = (ann: PlotAnnotation) => {
+    setAnnotations((prev) => [...prev, ann]);
+    setSelectedAnnotationId(ann.id);
+    setActiveTool('annotate');
+  };
+
+  const handleUpdateAnnotation = (id: string, patch: Partial<PlotAnnotation>) => {
+    setAnnotations((prev) =>
+      prev.map((a) => (a.id === id ? ({ ...a, ...patch } as PlotAnnotation) : a))
+    );
+  };
+
+  const handleDeleteAnnotation = (id: string) => {
+    setAnnotations((prev) => prev.filter((a) => a.id !== id));
+    setSelectedAnnotationId((curr) => (curr === id ? null : curr));
+  };
+
+  const handleSelectDrawTool = (tool: CursorTool) => {
+    setCursorTool(tool);
+    if (tool === 'select' || tool === 'rect' || tool === 'line' || tool === 'text') {
+      setActiveTool('annotate');
+    }
+  };
+
   const handleOpenA2RInspector = (id: string) => {
     const sp = spectra.find((s) => s.id === id);
     if (!sp?.rawA2R) return;
@@ -394,7 +557,10 @@ export default function App() {
       onApply: (updated) => {
         setSpectra((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
         setCustomBounds(null);
-        showToast(`Поток .a2r для «${updated.name}» обновлен.`, 'info');
+        showToast(
+          t(`Поток .a2r для «${updated.name}» обновлен.`, `Updated .a2r stream for "${updated.name}".`),
+          'info'
+        );
       },
     });
   };
@@ -405,10 +571,19 @@ export default function App() {
     params: { lambda: number; p: number; polyDegree: number }
   ) => {
     const labelMap = {
-      als: `Базовая линия ALS (λ=10^${Math.log10(params.lambda).toFixed(1)})`,
-      rubberband: 'Базовая линия Rubberband',
-      poly: `Базовая линия ModPoly (степень ${params.polyDegree})`,
-      anchors: `Базовая линия по точкам (${baselineAnchors.length} тчк)`,
+      als: t(
+        `Базовая линия ALS (λ=10^${Math.log10(params.lambda).toFixed(1)})`,
+        `ALS Baseline (λ=10^${Math.log10(params.lambda).toFixed(1)})`
+      ),
+      rubberband: t('Базовая линия Rubberband', 'Rubberband Baseline'),
+      poly: t(
+        `Базовая линия ModPoly (степень ${params.polyDegree})`,
+        `ModPoly Baseline (deg ${params.polyDegree})`
+      ),
+      anchors: t(
+        `Базовая линия по точкам (${baselineAnchors.length} тчк)`,
+        `Anchor Baseline (${baselineAnchors.length} pts)`
+      ),
     };
     transformTargets(labelMap[method], (sp) => {
       const isT = sp.yUnit === '%T' || sp.yUnit === 'T';
@@ -428,8 +603,11 @@ export default function App() {
   const handleApplySmooth = (method: 'sg' | 'ma', windowSize: number, polyOrder: number) => {
     const label =
       method === 'sg'
-        ? `Савицкий–Голей (окно ${windowSize}, полином ${polyOrder})`
-        : `Скользящее среднее (окно ${windowSize})`;
+        ? t(
+            `Савицкий–Голей (окно ${windowSize}, полином ${polyOrder})`,
+            `Savitzky–Golay (win ${windowSize}, poly ${polyOrder})`
+          )
+        : t(`Скользящее среднее (окно ${windowSize})`, `Moving Average (win ${windowSize})`);
     transformTargets(label, (sp) => ({
       x: sp.x,
       y: method === 'sg' ? savitzkyGolayFilter(sp.x, sp.y, windowSize, polyOrder, 0) : movingAverageFilter(sp.y, windowSize),
@@ -439,11 +617,11 @@ export default function App() {
 
   const handleApplyNormalize = (mode: 'minmax' | 'vector' | 'snv' | 'area' | 'peak', peakWn?: number) => {
     const names = {
-      minmax: 'Нормализация Min–Max [0..1]',
-      vector: 'Векторная нормализация (L2)',
-      snv: 'Нормализация SNV',
-      area: 'Нормализация по площади',
-      peak: `Нормализация по пику ${peakWn} см⁻¹`,
+      minmax: t('Нормализация Min–Max [0..1]', 'Min–Max Normalization [0..1]'),
+      vector: t('Векторная нормализация (L2)', 'Vector Normalization (L2)'),
+      snv: t('Нормализация SNV', 'SNV Normalization'),
+      area: t('Нормализация по площади', 'Area Normalization'),
+      peak: t(`Нормализация по пику ${peakWn} см⁻¹`, `Peak Normalization at ${peakWn} cm⁻¹`),
     };
     transformTargets(names[mode], (sp) => ({
       x: sp.x,
@@ -453,7 +631,7 @@ export default function App() {
   };
 
   const handleApplyUnitConversion = (target: 'Abs' | '%T' | 'T') => {
-    transformTargets(`Конвертация оси Y → ${target}`, (sp) => ({
+    transformTargets(t(`Конвертация оси Y → ${target}`, `Y-Axis Conversion → ${target}`), (sp) => ({
       x: sp.x,
       y: convertYUnit(sp.y, sp.yUnit, target),
       yUnit: target,
@@ -461,26 +639,41 @@ export default function App() {
   };
 
   const handleApplyATR = (nCrystal: number, nSample: number, angleDeg: number, refWn: number) => {
-    transformTargets(`ATR-коррекция (n=${nCrystal}, ${angleDeg}°)`, (sp) => ({
-      x: sp.x,
-      y: applyATRCorrection(sp.x, sp.y, sp.yUnit, nCrystal, nSample, angleDeg, refWn),
-      yUnit: sp.yUnit,
-    }));
+    transformTargets(
+      t(`ATR-коррекция (n=${nCrystal}, ${angleDeg}°)`, `ATR Correction (n=${nCrystal}, ${angleDeg}°)`),
+      (sp) => ({
+        x: sp.x,
+        y: applyATRCorrection(sp.x, sp.y, sp.yUnit, nCrystal, nSample, angleDeg, refWn),
+        yUnit: sp.yUnit,
+      })
+    );
   };
 
   const handleApplyTruncate = (minWn: number, maxWn: number) => {
-    transformTargets(`Обрезка диапазона ${Math.max(minWn, maxWn)}–${Math.min(minWn, maxWn)} см⁻¹`, (sp) => {
-      const cut = truncateSpectrum(sp.x, sp.y, minWn, maxWn);
-      return { x: cut.x, y: cut.y, yUnit: sp.yUnit };
-    });
+    transformTargets(
+      t(
+        `Обрезка диапазона ${Math.max(minWn, maxWn)}–${Math.min(minWn, maxWn)} см⁻¹`,
+        `Truncate ${Math.max(minWn, maxWn)}–${Math.min(minWn, maxWn)} cm⁻¹`
+      ),
+      (sp) => {
+        const cut = truncateSpectrum(sp.x, sp.y, minWn, maxWn);
+        return { x: cut.x, y: cut.y, yUnit: sp.yUnit };
+      }
+    );
   };
 
   const handleApplyDerivative = (order: 1 | 2, windowSize: number) => {
-    transformTargets(`${order}-я производная Савицкого–Голея (окно ${windowSize})`, (sp) => ({
-      x: sp.x,
-      y: savitzkyGolayFilter(sp.x, sp.y, windowSize, 3, order),
-      yUnit: order === 1 ? 'd1' : 'd2',
-    }));
+    transformTargets(
+      t(
+        `${order}-я производная Савицкого–Голея (окно ${windowSize})`,
+        `${order === 1 ? '1st' : '2nd'} Savitzky–Golay Derivative (win ${windowSize})`
+      ),
+      (sp) => ({
+        x: sp.x,
+        y: savitzkyGolayFilter(sp.x, sp.y, windowSize, 3, order),
+        yUnit: order === 1 ? 'd1' : 'd2',
+      })
+    );
   };
 
   const handleApplySubtraction = (subtrahendId: string, factor: number, createNew: boolean) => {
@@ -508,20 +701,27 @@ export default function App() {
         yUnit: activeSpectrum.yUnit,
         original: { x: activeSpectrum.x.slice(), y: diffY.slice(), yUnit: activeSpectrum.yUnit },
         history: [],
-        metadata: { 'Операция': `Вычитание A − ${factor.toFixed(2)}·B`, 'Спектр A': activeSpectrum.name, 'Спектр B': other.name },
+        metadata: {
+          [t('Операция', 'Operation')]: t(`Вычитание A − ${factor.toFixed(2)}·B`, `Subtraction A − ${factor.toFixed(2)}·B`),
+          [t('Спектр A', 'Spectrum A')]: activeSpectrum.name,
+          [t('Спектр B', 'Spectrum B')]: other.name,
+        },
         peaks: [],
         integrals: [],
       };
       setSpectra((prev) => [...prev, newSp]);
       setActiveSpectrumId(nextId);
       setCustomBounds(null);
-      showToast('Создан разностный спектр.', 'info');
+      showToast(t('Создан разностный спектр.', 'Difference spectrum created.'), 'info');
     } else {
-      transformTargets(`Вычитание − ${factor.toFixed(2)}·${other.name}`, () => ({
-        x: activeSpectrum.x,
-        y: diffY,
-        yUnit: activeSpectrum.yUnit,
-      }));
+      transformTargets(
+        t(`Вычитание − ${factor.toFixed(2)}·${other.name}`, `Subtract − ${factor.toFixed(2)}·${other.name}`),
+        () => ({
+          x: activeSpectrum.x,
+          y: diffY,
+          yUnit: activeSpectrum.yUnit,
+        })
+      );
     }
   };
 
@@ -530,13 +730,19 @@ export default function App() {
     if (selected.length < 2) return;
     const res = averageSpectra(selected);
     if (!res) {
-      showToast('У выбранных спектров нет общего перекрытия волновых чисел.', 'warn');
+      showToast(
+        t(
+          'У выбранных спектров нет общего перекрытия волновых чисел.',
+          'Selected spectra have no overlapping wavenumber range.'
+        ),
+        'warn'
+      );
       return;
     }
     const nextId = `sp-avg-${Date.now()}`;
     const newSp: Spectrum = {
       id: nextId,
-      name: `Средний спектр (${selected.length} шт.)`,
+      name: t(`Средний спектр (${selected.length} шт.)`, `Average Spectrum (${selected.length})`),
       fileName: 'average.csv',
       sourceFormat: selected[0].sourceFormat,
       color: SCIENTIFIC_PALETTE[spectra.length % SCIENTIFIC_PALETTE.length],
@@ -547,14 +753,22 @@ export default function App() {
       yUnit: selected[0].yUnit,
       original: { x: res.x.slice(), y: res.y.slice(), yUnit: selected[0].yUnit },
       history: [],
-      metadata: { 'Операция': `Усреднение ${selected.length} спектров` },
+      metadata: {
+        [t('Операция', 'Operation')]: t(`Усреднение ${selected.length} спектров`, `Average of ${selected.length} spectra`),
+      },
       peaks: [],
       integrals: [],
     };
     setSpectra((prev) => [...prev, newSp]);
     setActiveSpectrumId(nextId);
     setCustomBounds(null);
-    showToast(`Создан усредненный спектр из ${selected.length} спектров.`, 'info');
+    showToast(
+      t(
+        `Создан усредненный спектр из ${selected.length} спектров.`,
+        `Created averaged spectrum from ${selected.length} spectra.`
+      ),
+      'info'
+    );
   };
 
   const handleFindPeaks = (minProminence: number, minDistanceCm: number, maxPeaks: number) => {
@@ -572,7 +786,7 @@ export default function App() {
     setShowPeaks(true);
     setBottomTab('peaks');
     setTrayCollapsed(false);
-    showToast(`Найдено пиков: ${totalFound}`, 'info');
+    showToast(t(`Найдено пиков: ${totalFound}`, `Peaks detected: ${totalFound}`), 'info');
   };
 
   const handleClearPeaks = () => {
@@ -589,7 +803,10 @@ export default function App() {
     setBottomTab('integrals');
     setTrayCollapsed(false);
     showToast(
-      `Площадь [${Math.round(region.xEnd)}–${Math.round(region.xStart)} см⁻¹]: S = ${region.netArea.toFixed(3)}`,
+      t(
+        `Площадь [${Math.round(region.xEnd)}–${Math.round(region.xStart)} см⁻¹]: S = ${region.netArea.toFixed(3)}`,
+        `Area [${Math.round(region.xEnd)}–${Math.round(region.xStart)} cm⁻¹]: S = ${region.netArea.toFixed(3)}`
+      ),
       'info'
     );
   };
@@ -603,6 +820,82 @@ export default function App() {
     });
   };
 
+  const handleLoadReferenceCompound = (compound: ReferenceCompound, switchToSpectra = true) => {
+    const sp = createSpectrumFromCompound(compound, spectra.length);
+    if (lang === 'en') {
+      sp.name = `${compound.nameEn} (ref.)`;
+    }
+    setSpectra((prev) => [...prev, sp]);
+    setActiveSpectrumId(sp.id);
+    setCustomBounds(null);
+    setShowPeaks(true);
+    setShowPeakAssignments(true);
+    if (switchToSpectra) {
+      setActiveSection('spectra');
+      setBottomTab('predict');
+      setTrayCollapsed(false);
+    }
+    const cname = lang === 'en' ? compound.nameEn : compound.nameRu;
+    showToast(
+      t(
+        `Загружен эталон из базы: ${cname} (${compound.formula}).`,
+        `Loaded library reference: ${cname} (${compound.formula}).`
+      ),
+      'info'
+    );
+  };
+
+  const handleApplyPeakAssignments = (spectrumId: string, peaks: Peak[], sourceLabel?: string) => {
+    setSpectra((prev) => prev.map((sp) => (sp.id === spectrumId ? { ...sp, peaks } : sp)));
+    setShowPeaks(true);
+    setShowPeakAssignments(true);
+    showToast(
+      sourceLabel
+        ? t(
+            `Отнесено пиков: ${peaks.length} (эталон: ${sourceLabel}).`,
+            `Assigned ${peaks.length} peaks (reference: ${sourceLabel}).`
+          )
+        : t(
+            `Отнесено пиков: ${peaks.length} по функциональным группам.`,
+            `Assigned ${peaks.length} peaks by functional groups.`
+          ),
+      'info'
+    );
+  };
+
+  const handleApplyCompoundAssignment = (spectrumId: string, peaks: Peak[], compound: ReferenceCompound) => {
+    const cname = lang === 'en' ? compound.nameEn : compound.nameRu;
+    handleApplyPeakAssignments(spectrumId, peaks, cname);
+    setActiveSection('spectra');
+    setBottomTab('predict');
+    setTrayCollapsed(false);
+  };
+
+  const handleAddCustomCompound = (compound: ReferenceCompound) => {
+    setCustomCompounds((prev) => {
+      const next = [compound, ...prev];
+      saveCustomCompounds(next);
+      return next;
+    });
+    const cname = lang === 'en' ? compound.nameEn : compound.nameRu;
+    showToast(
+      t(`Соединение «${cname}» добавлено в базу.`, `Added "${cname}" to compound library.`),
+      'info'
+    );
+  };
+
+  const handleDeleteCustomCompound = (id: string) => {
+    setCustomCompounds((prev) => {
+      const next = prev.filter((c) => c.id !== id);
+      saveCustomCompounds(next);
+      return next;
+    });
+    showToast(
+      t('Соединение удалено из пользовательской базы.', 'Compound removed from custom library.'),
+      'info'
+    );
+  };
+
   const handleNavClick = (sec: ActiveSection) => {
     setOpenMenu(null);
     setActiveSection(sec);
@@ -614,7 +907,7 @@ export default function App() {
 
   const handleOpenToolFromMenu = (tool: ProcessCategory) => {
     setOpenMenu(null);
-    if (activeSection === 'batch') setActiveSection('spectra');
+    if (activeSection === 'batch' || activeSection === 'library') setActiveSection('spectra');
     setActiveTool(tool);
   };
 
@@ -625,8 +918,10 @@ export default function App() {
     setCustomBounds(null);
     setPreviewOverlay(null);
     setBaselineAnchors([]);
+    setAnnotations([]);
+    setSelectedAnnotationId(null);
     setActiveTool(null);
-    showToast('Рабочая область очищена.', 'info');
+    showToast(t('Рабочая область очищена.', 'Workspace cleared.'), 'info');
   };
 
   return (
@@ -673,7 +968,7 @@ export default function App() {
                   : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
               }`}
             >
-              <span>Файл</span>
+              <span>{t('Файл', 'File')}</span>
               <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
             </button>
 
@@ -688,7 +983,7 @@ export default function App() {
                   }}
                   className="w-full text-left px-3.5 py-2 text-slate-800 hover:bg-[var(--accent-soft)] hover:text-[var(--accent-text)] flex items-center justify-between cursor-pointer"
                 >
-                  <span>Открыть / Импорт файлов…</span>
+                  <span>{t('Открыть / Импорт файлов…', 'Open / Import Files…')}</span>
                   <span className="font-mono text-[10px] text-slate-400">.a2r, .dx, .csv</span>
                 </button>
                 <button
@@ -700,7 +995,7 @@ export default function App() {
                   }}
                   className="w-full text-left px-3.5 py-2 text-slate-800 hover:bg-[var(--accent-soft)] hover:text-[var(--accent-text)] cursor-pointer"
                 >
-                  Загрузить тестовые ИК-спектры
+                  {t('Загрузить тестовые ИК-спектры', 'Load Sample IR Spectra')}
                 </button>
                 <div className="my-1 border-t border-slate-200" />
                 <button
@@ -713,7 +1008,7 @@ export default function App() {
                   }}
                   className="w-full text-left px-3.5 py-2 text-slate-800 hover:bg-[var(--accent-soft)] hover:text-[var(--accent-text)] disabled:opacity-40 disabled:hover:bg-white flex items-center justify-between cursor-pointer"
                 >
-                  <span>Экспорт данных и графика…</span>
+                  <span>{t('Экспорт данных и графика…', 'Export Data & Plot…')}</span>
                   <span className="font-mono text-[10px] text-slate-400">CSV, DX, SVG</span>
                 </button>
                 <button
@@ -726,7 +1021,7 @@ export default function App() {
                   }}
                   className="w-full text-left px-3.5 py-2 text-slate-800 hover:bg-[var(--accent-soft)] hover:text-[var(--accent-text)] disabled:opacity-40 disabled:hover:bg-white cursor-pointer"
                 >
-                  Инспектор потоков .a2r…
+                  {t('Инспектор потоков .a2r…', '.a2r Stream Inspector…')}
                 </button>
 
                 <div className="my-1 border-t border-slate-200" />
@@ -747,7 +1042,7 @@ export default function App() {
                     }`}
                   >
                     <span className="flex items-center gap-2 min-w-0">
-                      <span>Стиль оформления</span>
+                      <span>{t('Стиль оформления', 'Theme Style')}</span>
                     </span>
                     <span className="flex items-center gap-1.5 shrink-0">
                       <span
@@ -757,21 +1052,23 @@ export default function App() {
                           borderColor: currentTheme.swatchBorder ?? 'rgba(0,0,0,0.18)',
                         }}
                       />
-                      <span className="text-[11px] text-slate-500">{currentTheme.name}</span>
+                      <span className="text-[11px] text-slate-500">
+                        {translateThemeName(currentTheme.id, currentTheme.name, lang)}
+                      </span>
                       <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
                     </span>
                   </button>
 
                   {styleSubmenuOpen && (
                     <div className="absolute left-full top-0 ml-0.5 w-60 bg-white border border-slate-300 shadow-md py-1 z-50 text-xs">
-                      {APP_THEMES.filter((t) => !t.special).map((t) => {
-                        const selected = t.id === themeId;
+                      {APP_THEMES.filter((th) => !th.special).map((th) => {
+                        const selected = th.id === themeId;
                         return (
                           <button
-                            key={t.id}
+                            key={th.id}
                             type="button"
                             onClick={() => {
-                              setThemeId(t.id);
+                              setThemeId(th.id);
                               setOpenMenu(null);
                               setStyleSubmenuOpen(false);
                             }}
@@ -785,11 +1082,11 @@ export default function App() {
                               <span
                                 className="inline-block h-3.5 w-3.5 rounded-[2px] border shrink-0"
                                 style={{
-                                  backgroundColor: t.swatch,
-                                  borderColor: t.swatchBorder ?? 'rgba(0,0,0,0.18)',
+                                  backgroundColor: th.swatch,
+                                  borderColor: th.swatchBorder ?? 'rgba(0,0,0,0.18)',
                                 }}
                               />
-                              <span className="truncate">{t.name}</span>
+                              <span className="truncate">{translateThemeName(th.id, th.name, lang)}</span>
                             </span>
                             {selected && <Check className="h-3.5 w-3.5 text-[var(--accent)] shrink-0" />}
                           </button>
@@ -798,14 +1095,15 @@ export default function App() {
 
                       <div className="my-1 border-t border-slate-200" />
 
-                      {APP_THEMES.filter((t) => t.special).map((t) => {
-                        const selected = t.id === themeId;
+                      {APP_THEMES.filter((th) => th.special).map((th) => {
+                        const selected = th.id === themeId;
+                        const desc = translateThemeDesc(th.id, th.description, lang);
                         return (
                           <button
-                            key={t.id}
+                            key={th.id}
                             type="button"
                             onClick={() => {
-                              setThemeId(t.id);
+                              setThemeId(th.id);
                               setOpenMenu(null);
                               setStyleSubmenuOpen(false);
                             }}
@@ -819,8 +1117,8 @@ export default function App() {
                               <span
                                 className="inline-block h-3.5 w-3.5 rounded-[2px] border shrink-0"
                                 style={{
-                                  backgroundColor: t.swatch,
-                                  borderColor: t.swatchBorder ?? '#C7B57E',
+                                  backgroundColor: th.swatch,
+                                  borderColor: th.swatchBorder ?? '#C7B57E',
                                 }}
                               />
                               <span className="min-w-0">
@@ -828,10 +1126,10 @@ export default function App() {
                                   className="block font-semibold leading-tight"
                                   style={{ fontFamily: '"Comic Sans MS", "Comic Sans", "Pangolin", cursive, sans-serif' }}
                                 >
-                                  {t.name}
+                                  {translateThemeName(th.id, th.name, lang)}
                                 </span>
-                                {t.description && (
-                                  <span className="block text-[10px] text-slate-500 mt-0.5">{t.description}</span>
+                                {desc && (
+                                  <span className="block text-[10px] text-slate-500 mt-0.5">{desc}</span>
                                 )}
                               </span>
                             </span>
@@ -843,6 +1141,44 @@ export default function App() {
                   )}
                 </div>
 
+                {/* Переключатель языка интерфейса */}
+                <div
+                  onMouseEnter={() => setStyleSubmenuOpen(false)}
+                  className="px-3.5 py-2 flex items-center justify-between gap-2 text-slate-800"
+                >
+                  <span>{t('Язык интерфейса', 'Language')}</span>
+                  <div className="inline-flex border border-slate-300 bg-slate-50">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLang('ru');
+                        setOpenMenu(null);
+                      }}
+                      className={`px-2 py-0.5 text-[11px] font-mono cursor-pointer ${
+                        lang === 'ru'
+                          ? 'bg-[var(--accent)] text-white font-semibold'
+                          : 'text-slate-600 hover:bg-white'
+                      }`}
+                    >
+                      RU
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLang('en');
+                        setOpenMenu(null);
+                      }}
+                      className={`px-2 py-0.5 text-[11px] font-mono cursor-pointer ${
+                        lang === 'en'
+                          ? 'bg-[var(--accent)] text-white font-semibold'
+                          : 'text-slate-600 hover:bg-white'
+                      }`}
+                    >
+                      EN
+                    </button>
+                  </div>
+                </div>
+
                 <div className="my-1 border-t border-slate-200" />
                 <button
                   type="button"
@@ -851,7 +1187,7 @@ export default function App() {
                   onClick={handleClearWorkspace}
                   className="w-full text-left px-3.5 py-2 text-rose-700 hover:bg-rose-50 disabled:opacity-40 disabled:hover:bg-white cursor-pointer"
                 >
-                  Очистить рабочую область
+                  {t('Очистить рабочую область', 'Clear Workspace')}
                 </button>
               </div>
             )}
@@ -871,7 +1207,7 @@ export default function App() {
                   : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
               }`}
             >
-              <span>Инструменты</span>
+              <span>{t('Инструменты', 'Tools')}</span>
               <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
             </button>
 
@@ -879,11 +1215,36 @@ export default function App() {
               <div className="absolute left-0 top-full mt-0.5 w-72 bg-white border border-slate-300 shadow-md py-1 z-50 text-xs">
                 {(
                   [
-                    { id: 'baseline', title: 'Базовая линия', sub: 'ALS, Rubberband, ModPoly, точки' },
-                    { id: 'smooth', title: 'Сглаживание и нормализация', sub: 'Савицкий–Голей, SNV, Min–Max' },
-                    { id: 'optics', title: 'Шкала, ATR и обрезка', sub: 'Поглощение ↔ Пропускание, НПВО, диапазон' },
-                    { id: 'arithmetic', title: 'Арифметика и производные', sub: 'A − k·B, среднее, 1-я / 2-я' },
-                    { id: 'peaks', title: 'Пики и интегрирование', sub: 'Автопоиск, площади полос' },
+                    {
+                      id: 'baseline',
+                      title: t('Базовая линия', 'Baseline Correction'),
+                      sub: t('ALS, Rubberband, ModPoly, точки', 'ALS, Rubberband, ModPoly, anchor points'),
+                    },
+                    {
+                      id: 'smooth',
+                      title: t('Сглаживание и нормализация', 'Smoothing & Normalization'),
+                      sub: t('Савицкий–Голей, SNV, Min–Max', 'Savitzky–Golay, SNV, Min–Max'),
+                    },
+                    {
+                      id: 'optics',
+                      title: t('Шкала, ATR и обрезка', 'Y-Scale, ATR & Truncate'),
+                      sub: t('Поглощение ↔ Пропускание, НПВО, диапазон', 'Absorbance ↔ Transmittance, ATR, range'),
+                    },
+                    {
+                      id: 'arithmetic',
+                      title: t('Арифметика и производные', 'Arithmetic & Derivatives'),
+                      sub: t('A − k·B, среднее, 1-я / 2-я', 'A − k·B, average, 1st / 2nd derivative'),
+                    },
+                    {
+                      id: 'peaks',
+                      title: t('Пики и интегрирование', 'Peaks & Integration'),
+                      sub: t('Автопоиск, площади полос', 'Auto-detect, band areas'),
+                    },
+                    {
+                      id: 'annotate',
+                      title: t('Оформление и аннотации', 'Styling & Annotations'),
+                      sub: t('Линии, пунктир, зоны выделения, текст', 'Lines, dashes, highlight boxes, text labels'),
+                    },
                   ] as const
                 ).map((tool) => {
                   const selected = activeTool === tool.id;
@@ -900,12 +1261,49 @@ export default function App() {
                     >
                       <div className="font-medium flex items-center justify-between">
                         <span>{tool.title}</span>
-                        {selected && <span className="text-[10px] font-mono text-[var(--accent)]">открыто</span>}
+                        {selected && (
+                          <span className="text-[10px] font-mono text-[var(--accent)]">
+                            {t('открыто', 'open')}
+                          </span>
+                        )}
                       </div>
                       <div className="text-[11px] text-slate-500 mt-0.5">{tool.sub}</div>
                     </button>
                   );
                 })}
+                <div className="my-1 border-t border-slate-200" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    setActiveSection('spectra');
+                    setBottomTab('predict');
+                    setTrayCollapsed(false);
+                  }}
+                  className="w-full text-left px-3.5 py-2 text-slate-800 hover:bg-slate-50 cursor-pointer"
+                >
+                  <div className="font-medium">
+                    {t('Предсказание групп и отнесение пиков', 'Group Prediction & Peak Assignment')}
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">
+                    {t('Анализ функциональных групп и assignment (± см⁻¹)', 'Functional group analysis & assignment (± cm⁻¹)')}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    setActiveSection('library');
+                  }}
+                  className="w-full text-left px-3.5 py-2 text-slate-800 hover:bg-slate-50 cursor-pointer"
+                >
+                  <div className="font-medium">
+                    {t(`База ИК-соединений (${allCompounds.length})`, `IR Compound Library (${allCompounds.length})`)}
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">
+                    {t('Поиск эталонов, фталонитрилы, полимеры, растворители', 'Reference search, phthalonitriles, polymers, solvents')}
+                  </div>
+                </button>
                 {activeTool && (
                   <>
                     <div className="my-1 border-t border-slate-200" />
@@ -917,7 +1315,7 @@ export default function App() {
                       }}
                       className="w-full text-left px-3.5 py-1.5 text-slate-600 hover:bg-slate-50 hover:text-slate-900 cursor-pointer"
                     >
-                      Скрыть панель инструмента
+                      {t('Скрыть панель инструмента', 'Hide Tool Panel')}
                     </button>
                   </>
                 )}
@@ -931,9 +1329,10 @@ export default function App() {
           <nav className="flex items-center gap-1 h-full text-sm font-medium text-slate-600">
             {(
               [
-                { id: 'spectra', label: 'Спектры' },
-                { id: 'batch', label: 'Конвертер .a2r' },
-                { id: 'compare', label: 'Сравнение' },
+                { id: 'spectra', label: t('Спектры', 'Spectra') },
+                { id: 'library', label: t('База соединений', 'Compound Library') },
+                { id: 'batch', label: t('Конвертер .a2r', '.a2r Converter') },
+                { id: 'compare', label: t('Сравнение', 'Compare') },
               ] as const
             ).map((item) => {
               const active = activeSection === item.id;
@@ -955,14 +1354,46 @@ export default function App() {
           </nav>
         </div>
 
-        {/* Основное действие справа */}
-        <div className="shrink-0">
+        {/* Язык интерфейса и основное действие справа */}
+        <div className="flex items-center gap-2 shrink-0">
+          <div
+            role="group"
+            aria-label={t('Выбор языка', 'Language selector')}
+            className="inline-flex items-center border border-slate-300 bg-slate-50 shrink-0"
+          >
+            <button
+              type="button"
+              onClick={() => setLang('ru')}
+              title="Русский"
+              className={`px-2 py-1 text-[11px] font-mono leading-none transition-colors cursor-pointer ${
+                lang === 'ru'
+                  ? 'bg-white text-slate-900 font-semibold'
+                  : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              RU
+            </button>
+            <span className="w-px h-3.5 bg-slate-300" aria-hidden="true" />
+            <button
+              type="button"
+              onClick={() => setLang('en')}
+              title="English"
+              className={`px-2 py-1 text-[11px] font-mono leading-none transition-colors cursor-pointer ${
+                lang === 'en'
+                  ? 'bg-white text-slate-900 font-semibold'
+                  : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              EN
+            </button>
+          </div>
+
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
             className="px-4 py-1.5 text-xs font-medium text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            Открыть файлы
+            {t('Открыть файлы', 'Open Files')}
           </button>
         </div>
       </header>
@@ -975,11 +1406,26 @@ export default function App() {
             if (batchSpectra[0]) setActiveSpectrumId(batchSpectra[0].id);
             setCustomBounds(null);
             setActiveSection('spectra');
-            showToast(`Добавлено из пакета: ${batchSpectra.length} спектров.`, 'info');
+            showToast(
+              t(
+                `Добавлено из пакета: ${batchSpectra.length} спектров.`,
+                `Added ${batchSpectra.length} spectra from batch.`
+              ),
+              'info'
+            );
           }}
           onInspectBatchSpectrum={(sp, onUpdated) => {
             setInspectorState({ spectrum: sp, onApply: onUpdated });
           }}
+        />
+      ) : activeSection === 'library' ? (
+        <CompoundLibraryView
+          compounds={allCompounds}
+          activeSpectrum={activeSpectrum}
+          onLoadReferenceCompound={handleLoadReferenceCompound}
+          onApplyCompoundAssignment={handleApplyCompoundAssignment}
+          onAddCustomCompound={handleAddCustomCompound}
+          onDeleteCustomCompound={handleDeleteCustomCompound}
         />
       ) : (
         <div className="flex-1 min-h-0 flex overflow-hidden">
@@ -999,13 +1445,33 @@ export default function App() {
             onResetSpectrum={handleResetSpectrum}
             onDuplicateSpectrum={handleDuplicateSpectrum}
             onDeleteSpectrum={handleDeleteSpectrum}
+            onMoveSpectrum={handleMoveSpectrum}
+            onChangeColor={handleChangeSpectrumColor}
+            onRenameSpectrum={handleRenameSpectrum}
+            onUpdateSpectrumStyle={handleUpdateSpectrumStyle}
             onOpenA2RInspector={handleOpenA2RInspector}
             activeTool={activeTool}
             onCloseTool={() => setActiveTool(null)}
             cursorTool={cursorTool}
-            onCursorToolChange={setCursorTool}
+            onCursorToolChange={handleSelectDrawTool}
             baselineAnchors={baselineAnchors}
             onClearBaselineAnchors={() => setBaselineAnchors([])}
+            annotations={annotations}
+            selectedAnnotationId={selectedAnnotationId}
+            annotationDefaults={annotationDefaults}
+            onAnnotationDefaultsChange={(patch) =>
+              setAnnotationDefaults((prev) => ({ ...prev, ...patch }))
+            }
+            onSelectAnnotation={(id) => {
+              setSelectedAnnotationId(id);
+              if (id) setActiveTool('annotate');
+            }}
+            onUpdateAnnotation={handleUpdateAnnotation}
+            onDeleteAnnotation={handleDeleteAnnotation}
+            onClearAnnotations={() => {
+              setAnnotations([]);
+              setSelectedAnnotationId(null);
+            }}
             onPreviewChange={setPreviewOverlay}
             onApplyBaseline={handleApplyBaseline}
             onApplySmooth={handleApplySmooth}
@@ -1032,42 +1498,89 @@ export default function App() {
                 <div className="flex items-center p-0.5 bg-slate-200/70 border border-slate-200">
                   <button
                     type="button"
-                    title="Масштабирование рамкой (ЛКМ) / колесом мыши"
+                    title={t('Масштабирование рамкой (ЛКМ) / колесом мыши', 'Box zoom (drag) or mouse wheel')}
                     onClick={() => setCursorTool('zoom')}
                     className={`inline-flex items-center gap-1 px-2 py-1 text-xs font-medium whitespace-nowrap cursor-pointer ${
                       cursorTool === 'zoom' ? 'bg-white text-slate-900' : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
                     <ZoomIn className="h-3.5 w-3.5" />
-                    Зум
+                    {t('Зум', 'Zoom')}
                   </button>
                   <button
                     type="button"
-                    title="Перемещение графика (или Shift + ЛКМ)"
+                    title={t('Перемещение графика (или Shift + ЛКМ)', 'Pan plot (or Shift + drag)')}
                     onClick={() => setCursorTool('pan')}
                     className={`inline-flex items-center gap-1 px-2 py-1 text-xs font-medium whitespace-nowrap cursor-pointer ${
                       cursorTool === 'pan' ? 'bg-white text-slate-900' : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
                     <Hand className="h-3.5 w-3.5" />
-                    Сдвиг
+                    {t('Сдвиг', 'Pan')}
                   </button>
                   <button
                     type="button"
-                    title="Выделить интервал интегрирования на графике"
+                    title={t('Выделить интервал интегрирования на графике', 'Select integration interval on plot')}
                     onClick={() => setCursorTool('integrate')}
                     className={`inline-flex items-center gap-1 px-2 py-1 text-xs font-medium whitespace-nowrap cursor-pointer ${
                       cursorTool === 'integrate' ? 'bg-[#1D4ED8] text-white' : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
                     <Crosshair className="h-3.5 w-3.5" />
-                    Площадь
+                    {t('Площадь', 'Area')}
+                  </button>
+                </div>
+
+                {/* Инструменты графического редактирования и аннотаций */}
+                <div className="flex items-center p-0.5 bg-slate-200/70 border border-slate-200">
+                  <button
+                    type="button"
+                    title={t('Выбрать и перетащить нарисованную зону, линию или текст', 'Select & drag box, line, or text label')}
+                    onClick={() => handleSelectDrawTool('select')}
+                    className={`inline-flex items-center gap-1 px-1.5 py-1 text-xs font-medium whitespace-nowrap cursor-pointer ${
+                      cursorTool === 'select' ? 'bg-white text-slate-900' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <MousePointer2 className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    title={t('Нарисовать прямоугольник/квадрат для выделения зоны на графике (Shift — квадрат)', 'Draw highlight box on plot (hold Shift for square)')}
+                    onClick={() => handleSelectDrawTool('rect')}
+                    className={`inline-flex items-center gap-1 px-2 py-1 text-xs font-medium whitespace-nowrap cursor-pointer ${
+                      cursorTool === 'rect' ? 'bg-white text-slate-900' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Square className="h-3.5 w-3.5" />
+                    {t('Зона', 'Box')}
+                  </button>
+                  <button
+                    type="button"
+                    title={t('Нарисовать линию или стрелку на графике (Shift — ровно по осям)', 'Draw line or arrow on plot (hold Shift to snap)')}
+                    onClick={() => handleSelectDrawTool('line')}
+                    className={`inline-flex items-center gap-1 px-2 py-1 text-xs font-medium whitespace-nowrap cursor-pointer ${
+                      cursorTool === 'line' ? 'bg-white text-slate-900' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Minus className="h-3.5 w-3.5" />
+                    {t('Линия', 'Line')}
+                  </button>
+                  <button
+                    type="button"
+                    title={t('Разместить текстовую подпись в любом месте графика', 'Place text label anywhere on plot')}
+                    onClick={() => handleSelectDrawTool('text')}
+                    className={`inline-flex items-center gap-1 px-2 py-1 text-xs font-medium whitespace-nowrap cursor-pointer ${
+                      cursorTool === 'text' ? 'bg-white text-slate-900' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Type className="h-3.5 w-3.5" />
+                    {t('Текст', 'Text')}
                   </button>
                 </div>
 
                 <button
                   type="button"
-                  title="Сбросить масштаб 1:1 (или двойной клик по графику)"
+                  title={t('Сбросить масштаб 1:1 (или двойной клик по графику)', 'Reset zoom 1:1 (or double-click plot)')}
                   onClick={() => setCustomBounds(null)}
                   className="inline-flex items-center gap-1 px-2 py-1 text-xs font-mono text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
                 >
@@ -1077,7 +1590,7 @@ export default function App() {
 
                 <button
                   type="button"
-                  title="Переключить направление оси волновых чисел"
+                  title={t('Переключить направление оси волновых чисел', 'Toggle wavenumber axis direction')}
                   onClick={() => setInvertedX((v) => !v)}
                   className="inline-flex items-center gap-1 px-2 py-1 text-xs font-mono text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
                 >
@@ -1085,28 +1598,30 @@ export default function App() {
                   {invertedX ? '4000→400' : '400→4000'}
                 </button>
 
-                {/* Overlay vs Stack mode */}
+                {/* Режим отображения: наложение или стопка друг над другом (Stack) */}
                 <div className="flex items-center p-0.5 bg-slate-200/70 border border-slate-200">
                   <button
                     type="button"
+                    title={t('Наложить все спектры на общую ось Y', 'Overlay all spectra on a shared Y axis')}
                     onClick={() => {
                       setPlotMode('overlay');
                       setCustomBounds(null);
                     }}
                     className={`px-2 py-1 text-xs font-medium whitespace-nowrap cursor-pointer ${
-                      plotMode === 'overlay' ? 'bg-white text-slate-900' : 'text-slate-600'
+                      plotMode === 'overlay' ? 'bg-white text-slate-900' : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    Overlay
+                    {t('Наложение', 'Overlay')}
                   </button>
                   <button
                     type="button"
+                    title={t('Расположить спектры друг над другом в едином поле с масштабным отрезком Y', 'Stack spectra vertically in one frame with calibrated Y scale bar')}
                     onClick={() => {
                       setPlotMode('stack');
                       setCustomBounds(null);
                     }}
                     className={`px-2 py-1 text-xs font-medium whitespace-nowrap cursor-pointer ${
-                      plotMode === 'stack' ? 'bg-white text-slate-900' : 'text-slate-600'
+                      plotMode === 'stack' ? 'bg-white text-slate-900' : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
                     Stack
@@ -1114,21 +1629,67 @@ export default function App() {
                 </div>
 
                 {plotMode === 'stack' && (
-                  <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 whitespace-nowrap">
-                    Шаг
-                    <input
-                      type="number"
-                      step="0.1"
-                      min="0.05"
-                      max="100"
-                      value={stackOffset}
-                      onChange={(e) => {
-                        setStackOffset(parseFloat(e.target.value) || 0.5);
-                        setCustomBounds(null);
-                      }}
-                      className="w-16 px-1.5 py-0.5 text-xs font-mono border border-slate-300 bg-white"
-                    />
-                  </label>
+                  <div className="inline-flex items-center gap-2 whitespace-nowrap">
+                    <div className="inline-flex items-center gap-1 text-xs text-slate-600">
+                      <span>{t('Сдвиг', 'Offset')}</span>
+                      <button
+                        type="button"
+                        title={t('Автоматически подобрать вертикальный сдвиг без пересечений', 'Auto-compute non-overlapping vertical offset')}
+                        onClick={() => {
+                          setStackAutoSpacing(true);
+                          setCustomBounds(null);
+                        }}
+                        className={`px-1.5 py-0.5 text-[11px] font-medium border cursor-pointer ${
+                          stackAutoSpacing
+                            ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] border-[var(--accent-border)]'
+                            : 'bg-white text-slate-600 border-slate-300 hover:text-slate-900'
+                        }`}
+                      >
+                        {t('Авто', 'Auto')}
+                      </button>
+                      <input
+                        type="number"
+                        title={t(
+                          `Ручной вертикальный шаг между спектрами (${stackMeta.unitShort})`,
+                          `Manual vertical offset between spectra (${stackMeta.unitShort})`
+                        )}
+                        step={stackMeta.inputStep}
+                        min={0}
+                        value={stackAutoSpacing ? stackMeta.autoAverageStep : stackOffset}
+                        onChange={(e) => {
+                          const raw = parseFloat(e.target.value);
+                          const next = Number.isFinite(raw) ? Math.max(0, raw) : 0;
+                          setStackAutoSpacing(false);
+                          setStackOffset(next);
+                          setCustomBounds(null);
+                        }}
+                        className="w-16 px-1.5 py-0.5 text-xs font-mono tabular-nums border border-slate-300 bg-white"
+                      />
+                      <span className="text-[11px] font-mono text-slate-500">{stackMeta.unitShort}</span>
+                    </div>
+
+                    <label
+                      title={t('Величина вертикального масштабного отрезка оси Y', 'Calibrated Y-axis scale bar value')}
+                      className="inline-flex items-center gap-1 text-xs text-slate-600"
+                    >
+                      <span>{t('Шкала', 'Scale')}</span>
+                      <select
+                        value={stackScaleBar === 'auto' ? 'auto' : String(stackScaleBar)}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setStackScaleBar(val === 'auto' ? 'auto' : parseFloat(val));
+                        }}
+                        className="px-1.5 py-0.5 text-xs font-mono border border-slate-300 bg-white text-slate-800 cursor-pointer"
+                      >
+                        <option value="auto">{t('Авто', 'Auto')}</option>
+                        {stackMeta.presets.map((p) => (
+                          <option key={p} value={String(p)}>
+                            {formatScaleValue(p)} {stackMeta.unitShort}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
                 )}
               </div>
 
@@ -1145,11 +1706,11 @@ export default function App() {
                       : 'bg-white text-slate-600 border-slate-300 hover:text-slate-900'
                   }`}
                 >
-                  Норм. вид
+                  {t('Норм. вид', 'Norm. View')}
                 </button>
                 <button
                   type="button"
-                  title="Сетка координат"
+                  title={t('Сетка координат', 'Coordinate Grid')}
                   onClick={() => setShowGrid((v) => !v)}
                   className={`p-1.5 border cursor-pointer ${
                     showGrid
@@ -1161,7 +1722,7 @@ export default function App() {
                 </button>
                 <button
                   type="button"
-                  title="Подписи пиков на графике"
+                  title={t('Подписи пиков на графике', 'Peak Labels on Plot')}
                   onClick={() => setShowPeaks((v) => !v)}
                   className={`p-1.5 border cursor-pointer ${
                     showPeaks
@@ -1178,7 +1739,7 @@ export default function App() {
                     className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
                   >
                     <FlaskConical className="h-3.5 w-3.5 text-[var(--accent)]" />
-                    Демо
+                    {t('Демо', 'Demo')}
                   </button>
                 )}
                 <button
@@ -1188,7 +1749,7 @@ export default function App() {
                   className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap cursor-pointer"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  Экспорт
+                  {t('Экспорт', 'Export')}
                 </button>
               </div>
             </div>
@@ -1197,19 +1758,33 @@ export default function App() {
             <IRCanvasPlot
               spectra={spectra}
               activeSpectrumId={activeSpectrum?.id ?? null}
+              onSelectActive={setActiveSpectrumId}
               bounds={bounds}
               onBoundsChange={setCustomBounds}
               onResetZoom={() => setCustomBounds(null)}
               invertedX={invertedX}
               plotMode={plotMode}
+              stackAutoSpacing={stackAutoSpacing}
               stackOffset={stackOffset}
+              stackScaleBar={stackScaleBar}
               normalizeView={normalizeView}
               showGrid={showGrid}
               showPeaks={showPeaks}
+              showPeakAssignments={showPeakAssignments}
               showIntegrals={true}
               cursorTool={cursorTool}
               previewOverlay={previewOverlay}
               baselineAnchors={baselineAnchors}
+              annotations={annotations}
+              selectedAnnotationId={selectedAnnotationId}
+              annotationDefaults={annotationDefaults}
+              onSelectAnnotation={(id) => {
+                setSelectedAnnotationId(id);
+                if (id) setActiveTool('annotate');
+              }}
+              onAddAnnotation={handleAddAnnotation}
+              onUpdateAnnotation={handleUpdateAnnotation}
+              onDeleteAnnotation={handleDeleteAnnotation}
               onAddBaselineAnchor={(wn) => setBaselineAnchors((prev) => [...prev, wn])}
               onAddIntegral={(xStart, xEnd) => handleAddIntegral(xStart, xEnd)}
               onOpenFilesClick={() => fileInputRef.current?.click()}
@@ -1227,6 +1802,12 @@ export default function App() {
               collapsed={trayCollapsed}
               onToggleCollapsed={() => setTrayCollapsed((v) => !v)}
               currentBounds={bounds}
+              compounds={allCompounds}
+              showPeakAssignments={showPeakAssignments}
+              onTogglePeakAssignments={setShowPeakAssignments}
+              onApplyPeakAssignments={handleApplyPeakAssignments}
+              onLoadReferenceCompound={handleLoadReferenceCompound}
+              onOpenLibrary={() => setActiveSection('library')}
               onFocusWavenumber={handleFocusWavenumber}
               onDeleteIntegral={(spId, intId) =>
                 setSpectra((prev) =>
@@ -1260,7 +1841,7 @@ export default function App() {
               }}
               className="font-medium text-[var(--accent)] underline whitespace-nowrap cursor-pointer"
             >
-              Инспектор .a2r
+              {t('Инспектор .a2r', '.a2r Inspector')}
             </button>
           )}
           <button
@@ -1289,13 +1870,26 @@ export default function App() {
           bounds={bounds}
           invertedX={invertedX}
           plotMode={plotMode}
+          stackAutoSpacing={stackAutoSpacing}
           stackOffset={stackOffset}
+          stackScaleBar={stackScaleBar}
           normalizeView={normalizeView}
           showGrid={showGrid}
           showPeaks={showPeaks}
+          showPeakAssignments={showPeakAssignments}
+          annotations={annotations}
+          onApplyColors={handleApplyColorsBatch}
           onClose={() => setShowExportModal(false)}
         />
       )}
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <I18nProvider>
+      <AppWorkspace />
+    </I18nProvider>
   );
 }

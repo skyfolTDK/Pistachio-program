@@ -15,6 +15,7 @@ import {
   spectraToCombinedCSV,
   triggerBlobDownload,
 } from '../core/exporters';
+import { useI18n } from '../core/i18n';
 
 interface BatchItem {
   id: string;
@@ -33,6 +34,7 @@ export const BatchA2RView: React.FC<BatchA2RViewProps> = ({
   onSendToWorkspace,
   onInspectBatchSpectrum,
 }) => {
+  const { t } = useI18n();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [items, setItems] = useState<BatchItem[]>([]);
   const [isBusy, setIsBusy] = useState(false);
@@ -135,24 +137,38 @@ export const BatchA2RView: React.FC<BatchA2RViewProps> = ({
       {/* Left Config Column */}
       <aside className="w-[332px] shrink-0 bg-white border-r border-slate-200 p-4 flex flex-col gap-5 overflow-y-auto">
         <div>
-          <h2 className="text-sm font-semibold text-slate-900">Пакетная конвертация .a2r</h2>
+          <h2 className="text-sm font-semibold text-slate-900">
+            {t('Пакетная конвертация .a2r', 'Batch .a2r Conversion')}
+          </h2>
           <p className="mt-1 text-xs text-slate-600 leading-relaxed">
-            Загрузите серию файлов Agilent MicroLab <span className="font-mono">.a2r</span> (или .dx, .spc, .csv) для единовременной обработки и экспорта в открытые форматы.
+            {t(
+              'Загрузите серию файлов Agilent MicroLab ',
+              'Load a batch of Agilent MicroLab '
+            )}
+            <span className="font-mono">.a2r</span>
+            {t(
+              ' (или .dx, .spc, .csv) для единовременной обработки и экспорта в открытые форматы.',
+              ' (or .dx, .spc, .csv) files for unified preprocessing and export to open formats.'
+            )}
           </p>
         </div>
 
         <div className="space-y-3 pt-3 border-t border-slate-200">
-          <h3 className="text-xs font-semibold text-slate-800">Предобработка при экспорте</h3>
+          <h3 className="text-xs font-semibold text-slate-800">
+            {t('Предобработка при экспорте', 'Export preprocessing')}
+          </h3>
           <div>
-            <label className="block text-[11px] text-slate-600 mb-1">Целевые единицы оси Y</label>
+            <label className="block text-[11px] text-slate-600 mb-1">
+              {t('Целевые единицы оси Y', 'Target Y-axis units')}
+            </label>
             <select
               value={targetUnit}
               onChange={(e) => setTargetUnit(e.target.value as 'keep' | 'Abs' | '%T')}
               className="w-full px-2.5 py-1.5 text-xs border border-slate-300 bg-white"
             >
-              <option value="keep">Сохранить исходные</option>
-              <option value="Abs">Перевести в Absorbance (Abs)</option>
-              <option value="%T">Перевести в Transmittance (%T)</option>
+              <option value="keep">{t('Сохранить исходные', 'Keep original')}</option>
+              <option value="Abs">{t('Перевести в Absorbance (Abs)', 'Convert to Absorbance (Abs)')}</option>
+              <option value="%T">{t('Перевести в Transmittance (%T)', 'Convert to Transmittance (%T)')}</option>
             </select>
           </div>
           <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
@@ -162,7 +178,7 @@ export const BatchA2RView: React.FC<BatchA2RViewProps> = ({
               onChange={(e) => setApplyALS(e.target.checked)}
               className="accent-[var(--accent)]"
             />
-            Коррекция базовой линии (ALS)
+            {t('Коррекция базовой линии (ALS)', 'Baseline correction (ALS)')}
           </label>
           <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
             <input
@@ -171,7 +187,7 @@ export const BatchA2RView: React.FC<BatchA2RViewProps> = ({
               onChange={(e) => setApplySmooth(e.target.checked)}
               className="accent-[var(--accent)]"
             />
-            Сглаживание Савицкого–Голея (окно 11)
+            {t('Сглаживание Савицкого–Голея (окно 11)', 'Savitzky–Golay smoothing (window 11)')}
           </label>
           <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
             <input
@@ -180,22 +196,22 @@ export const BatchA2RView: React.FC<BatchA2RViewProps> = ({
               onChange={(e) => setApplyNorm(e.target.checked)}
               className="accent-[var(--accent)]"
             />
-            Нормализация Min–Max [0..1]
+            {t('Нормализация Min–Max [0..1]', 'Min–Max normalization [0..1]')}
           </label>
         </div>
 
         <div className="space-y-3 pt-3 border-t border-slate-200">
-          <h3 className="text-xs font-semibold text-slate-800">Параметры CSV</h3>
+          <h3 className="text-xs font-semibold text-slate-800">{t('Параметры CSV', 'CSV options')}</h3>
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="block text-[11px] text-slate-600 mb-1">Разделитель</label>
+              <label className="block text-[11px] text-slate-600 mb-1">{t('Разделитель', 'Delimiter')}</label>
               <select
                 value={csvDelimiter}
                 onChange={(e) => setCsvDelimiter(e.target.value as ',' | ';')}
                 className="w-full px-2 py-1.5 text-xs border border-slate-300 bg-white"
               >
-                <option value=";">Точка с запятой (;)</option>
-                <option value=",">Запятая (,)</option>
+                <option value=";">{t('Точка с запятой (;)', 'Semicolon (;)')}</option>
+                <option value=",">{t('Запятая (,)', 'Comma (,)')}</option>
               </select>
             </div>
             <div className="flex items-end pb-1">
@@ -206,7 +222,7 @@ export const BatchA2RView: React.FC<BatchA2RViewProps> = ({
                   onChange={(e) => setDecimalComma(e.target.checked)}
                   className="accent-[var(--accent)]"
                 />
-                Десятичная «,»
+                {t('Десятичная «,»', 'Decimal “,”')}
               </label>
             </div>
           </div>
@@ -220,7 +236,7 @@ export const BatchA2RView: React.FC<BatchA2RViewProps> = ({
             className="w-full inline-flex items-center justify-center gap-2 py-2 px-3 text-xs font-medium text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-40 cursor-pointer"
           >
             <FolderArchive className="h-4 w-4" />
-            Скачать ZIP (CSV, {items.length} шт.)
+            {t(`Скачать ZIP (CSV, ${items.length} шт.)`, `Download ZIP (CSV, ${items.length})`)}
           </button>
           <button
             type="button"
@@ -229,7 +245,7 @@ export const BatchA2RView: React.FC<BatchA2RViewProps> = ({
             className="w-full inline-flex items-center justify-center gap-2 py-2 px-3 text-xs font-medium text-slate-800 bg-[#F8FAFC] border border-slate-300 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
           >
             <Download className="h-4 w-4" />
-            Скачать ZIP (JCAMP-DX .dx)
+            {t('Скачать ZIP (JCAMP-DX .dx)', 'Download ZIP (JCAMP-DX .dx)')}
           </button>
           <button
             type="button"
@@ -238,7 +254,7 @@ export const BatchA2RView: React.FC<BatchA2RViewProps> = ({
             className="w-full inline-flex items-center justify-center gap-2 py-2 px-3 text-xs font-medium text-slate-800 bg-[#F8FAFC] border border-slate-300 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
           >
             <Table className="h-4 w-4" />
-            Объединенная матрица CSV
+            {t('Объединенная матрица CSV', 'Combined CSV Matrix')}
           </button>
           <button
             type="button"
@@ -246,7 +262,7 @@ export const BatchA2RView: React.FC<BatchA2RViewProps> = ({
             onClick={handleSendAllToWorkspace}
             className="w-full inline-flex items-center justify-center gap-2 py-2 px-3 text-xs font-medium text-[var(--accent)] bg-[var(--accent-soft)] border border-[var(--accent-border)] hover:bg-[var(--accent-soft-hover)] disabled:opacity-40 cursor-pointer"
           >
-            Открыть пакет на графике
+            {t('Открыть пакет на графике', 'Open batch on plot')}
             <ArrowRight className="h-3.5 w-3.5" />
           </button>
         </div>
@@ -290,10 +306,13 @@ export const BatchA2RView: React.FC<BatchA2RViewProps> = ({
             </div>
             <div>
               <div className="text-sm font-semibold text-slate-900">
-                Перетащите группу файлов .a2r сюда
+                {t('Перетащите группу файлов .a2r сюда', 'Drop a batch of .a2r files here')}
               </div>
               <div className="text-xs text-slate-500">
-                Поддерживаются OLE2/CFB, ZIP, Galactic SPC и бинарные ревизии Agilent Cary 630 / MicroLab
+                {t(
+                  'Поддерживаются OLE2/CFB, ZIP, Galactic SPC и бинарные ревизии Agilent Cary 630 / MicroLab',
+                  'Supports OLE2/CFB, ZIP, Galactic SPC, and binary Agilent Cary 630 / MicroLab revisions'
+                )}
               </div>
             </div>
           </div>
@@ -303,7 +322,7 @@ export const BatchA2RView: React.FC<BatchA2RViewProps> = ({
               onClick={() => fileInputRef.current?.click()}
               className="px-4 py-2 text-xs font-medium text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] whitespace-nowrap cursor-pointer"
             >
-              Добавить файлы
+              {t('Добавить файлы', 'Add files')}
             </button>
             {items.length > 0 && (
               <button
@@ -311,7 +330,7 @@ export const BatchA2RView: React.FC<BatchA2RViewProps> = ({
                 onClick={() => setItems([])}
                 className="px-3 py-2 text-xs text-slate-600 bg-[#F8FAFC] border border-slate-300 hover:bg-slate-100 whitespace-nowrap cursor-pointer"
               >
-                Очистить список
+                {t('Очистить список', 'Clear list')}
               </button>
             )}
           </div>
@@ -321,19 +340,22 @@ export const BatchA2RView: React.FC<BatchA2RViewProps> = ({
         <div className="flex-1 bg-white border border-slate-200 overflow-auto">
           {items.length === 0 ? (
             <div className="h-full flex items-center justify-center p-8 text-center text-xs text-slate-500">
-              Очередь пакетной конвертации пуста. Добавьте файлы .a2r для автоматического разбора и пакетного экспорта.
+              {t(
+                'Очередь пакетной конвертации пуста. Добавьте файлы .a2r для автоматического разбора и пакетного экспорта.',
+                'Batch conversion queue is empty. Add .a2r files for automatic parsing and batch export.'
+              )}
             </div>
           ) : (
             <table className="w-full text-left border-collapse text-xs">
               <thead className="sticky top-0 bg-[#F1F5F9] border-b border-slate-200 text-slate-600">
                 <tr>
-                  <th className="py-2 px-3 font-medium">Файл / Спектр</th>
-                  <th className="py-2 px-3 font-medium">Контейнер</th>
-                  <th className="py-2 px-3 font-medium">Диапазон (см⁻¹)</th>
-                  <th className="py-2 px-3 font-medium">Точек</th>
-                  <th className="py-2 px-3 font-medium">Ось Y</th>
-                  <th className="py-2 px-3 font-medium">Статус разбора</th>
-                  <th className="py-2 px-3 font-medium text-right">Действия</th>
+                  <th className="py-2 px-3 font-medium">{t('Файл / Спектр', 'File / Spectrum')}</th>
+                  <th className="py-2 px-3 font-medium">{t('Контейнер', 'Container')}</th>
+                  <th className="py-2 px-3 font-medium">{t('Диапазон (см⁻¹)', 'Range (cm⁻¹)')}</th>
+                  <th className="py-2 px-3 font-medium">{t('Точек', 'Points')}</th>
+                  <th className="py-2 px-3 font-medium">{t('Ось Y', 'Y Axis')}</th>
+                  <th className="py-2 px-3 font-medium">{t('Статус разбора', 'Parse Status')}</th>
+                  <th className="py-2 px-3 font-medium text-right">{t('Действия', 'Actions')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -353,9 +375,16 @@ export const BatchA2RView: React.FC<BatchA2RViewProps> = ({
                       <td className="py-2 px-3 font-mono text-slate-700">{sp.yUnit}</td>
                       <td className="py-2 px-3">
                         {needsCheck ? (
-                          <span className="text-amber-700 font-medium">▲ Требует проверки потока</span>
+                          <span className="text-amber-700 font-medium">
+                            {t('▲ Требует проверки потока', '▲ Needs stream check')}
+                          </span>
                         ) : (
-                          <span className="text-[var(--accent)] font-medium">● Распознан ({Math.round(item.confidence * 100)}%)</span>
+                          <span className="text-[var(--accent)] font-medium">
+                            {t(
+                              `● Распознан (${Math.round(item.confidence * 100)}%)`,
+                              `● Parsed (${Math.round(item.confidence * 100)}%)`
+                            )}
+                          </span>
                         )}
                       </td>
                       <td className="py-2 px-3 text-right">
@@ -375,14 +404,14 @@ export const BatchA2RView: React.FC<BatchA2RViewProps> = ({
                               className="inline-flex items-center gap-1 text-xs text-[var(--accent)] hover:underline cursor-pointer"
                             >
                               <SlidersHorizontal className="h-3.5 w-3.5" />
-                              Инспектор
+                              {t('Инспектор', 'Inspector')}
                             </button>
                           )}
                           <button
                             type="button"
                             onClick={() => setItems((prev) => prev.filter((x) => x.id !== item.id))}
                             className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
-                            title="Удалить из очереди"
+                            title={t('Удалить из очереди', 'Remove from queue')}
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>

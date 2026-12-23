@@ -11,8 +11,25 @@ import {
   Plus,
   Layers,
   X,
+  ChevronUp,
+  ChevronDown,
+  Pencil,
+  MousePointer2,
+  Square,
+  Minus,
+  Type,
 } from 'lucide-react';
-import type { CursorTool, PreviewOverlay, ProcessCategory, Spectrum, YUnit } from '../core/types';
+import type {
+  AnnotationStyleDefaults,
+  CursorTool,
+  LineStyle,
+  PlotAnnotation,
+  PreviewOverlay,
+  ProcessCategory,
+  Spectrum,
+  YUnit,
+} from '../core/types';
+import { LINE_STYLE_OPTIONS, getLineDashPattern } from '../core/types';
 import {
   applyATRCorrection,
   computeALSBaseline,
@@ -23,6 +40,7 @@ import {
   resampleToGrid,
   savitzkyGolayFilter,
 } from '../core/math/spectralMath';
+import { translateLineStyle, useI18n } from '../core/i18n';
 
 interface SpectraSidebarProps {
   spectra: Spectrum[];
@@ -35,6 +53,10 @@ interface SpectraSidebarProps {
   onResetSpectrum: (id: string) => void;
   onDuplicateSpectrum: (id: string) => void;
   onDeleteSpectrum: (id: string) => void;
+  onMoveSpectrum: (id: string, direction: 'up' | 'down') => void;
+  onChangeColor: (id: string, color: string) => void;
+  onRenameSpectrum: (id: string, name: string) => void;
+  onUpdateSpectrumStyle: (id: string, patch: { color?: string; lineWidth?: number; lineStyle?: LineStyle }) => void;
   onOpenA2RInspector: (id: string) => void;
   activeTool: ProcessCategory | null;
   onCloseTool: () => void;
@@ -42,6 +64,14 @@ interface SpectraSidebarProps {
   onCursorToolChange: (tool: CursorTool) => void;
   baselineAnchors: number[];
   onClearBaselineAnchors: () => void;
+  annotations: PlotAnnotation[];
+  selectedAnnotationId: string | null;
+  annotationDefaults: AnnotationStyleDefaults;
+  onAnnotationDefaultsChange: (patch: Partial<AnnotationStyleDefaults>) => void;
+  onSelectAnnotation: (id: string | null) => void;
+  onUpdateAnnotation: (id: string, patch: Partial<PlotAnnotation>) => void;
+  onDeleteAnnotation: (id: string) => void;
+  onClearAnnotations: () => void;
   onPreviewChange: (overlay: PreviewOverlay | null) => void;
   onApplyBaseline: (method: 'als' | 'rubberband' | 'poly' | 'anchors', params: { lambda: number; p: number; polyDegree: number }) => void;
   onApplySmooth: (method: 'sg' | 'ma', windowSize: number, polyOrder: number) => void;
@@ -59,13 +89,7 @@ interface SpectraSidebarProps {
   onIntegralBaselineModeChange: (mode: 'linear' | 'zero') => void;
 }
 
-const TOOL_TITLES: Record<ProcessCategory, string> = {
-  baseline: 'Базовая линия',
-  smooth: 'Сглаживание и нормализация',
-  optics: 'Шкала, ATR и обрезка',
-  arithmetic: 'Арифметика и производные',
-  peaks: 'Пики и интегрирование',
-};
+const QUICK_COLORS = ['#000000', '#DC2626', '#1D4ED8', '#15803D', '#7C3AED', '#D97706', '#0891B2', '#475569'];
 
 export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
   spectra,
@@ -78,6 +102,10 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
   onResetSpectrum,
   onDuplicateSpectrum,
   onDeleteSpectrum,
+  onMoveSpectrum,
+  onChangeColor,
+  onRenameSpectrum,
+  onUpdateSpectrumStyle,
   onOpenA2RInspector,
   activeTool,
   onCloseTool,
@@ -85,6 +113,14 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
   onCursorToolChange,
   baselineAnchors,
   onClearBaselineAnchors,
+  annotations,
+  selectedAnnotationId,
+  annotationDefaults,
+  onAnnotationDefaultsChange,
+  onSelectAnnotation,
+  onUpdateAnnotation,
+  onDeleteAnnotation,
+  onClearAnnotations,
   onPreviewChange,
   onApplyBaseline,
   onApplySmooth,
@@ -101,9 +137,27 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
   integralBaselineMode,
   onIntegralBaselineModeChange,
 }) => {
+  const { lang, t } = useI18n();
+  const toolTitles: Record<ProcessCategory, string> = {
+    baseline: t('Базовая линия', 'Baseline Correction'),
+    smooth: t('Сглаживание и нормализация', 'Smoothing & Normalization'),
+    optics: t('Шкала, ATR и обрезка', 'Y-Scale, ATR & Truncate'),
+    arithmetic: t('Арифметика и производные', 'Arithmetic & Derivatives'),
+    peaks: t('Пики и интегрирование', 'Peaks & Integration'),
+    annotate: t('Оформление и аннотации', 'Styling & Annotations'),
+  };
   const activeSpectrum = useMemo(
     () => spectra.find((s) => s.id === activeSpectrumId) ?? spectra[0] ?? null,
     [spectra, activeSpectrumId]
+  );
+
+  // Состояние inline-переименования спектра в списке
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renamingValue, setRenamingValue] = useState('');
+
+  const selectedAnnotation = useMemo(
+    () => annotations.find((a) => a.id === selectedAnnotationId) ?? null,
+    [annotations, selectedAnnotationId]
   );
 
   // Baseline params
@@ -178,7 +232,7 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
       }
       onPreviewChange({
         type: 'baseline',
-        label: `Базовая линия (${baseMethod.toUpperCase()})`,
+        label: t(`Базовая линия (${baseMethod.toUpperCase()})`, `Baseline (${baseMethod.toUpperCase()})`),
         spectrumId: activeSpectrum.id,
         x: activeSpectrum.x,
         y: baseY,
@@ -194,7 +248,10 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
           : movingAverageFilter(activeSpectrum.y, smoothWindow);
       onPreviewChange({
         type: 'transformed',
-        label: smoothMethod === 'sg' ? `Савицкий–Голей (окно ${smoothWindow})` : `Скользящее среднее (${smoothWindow})`,
+        label:
+          smoothMethod === 'sg'
+            ? t(`Савицкий–Голей (окно ${smoothWindow})`, `Savitzky–Golay (win ${smoothWindow})`)
+            : t(`Скользящее среднее (${smoothWindow})`, `Moving Average (${smoothWindow})`),
         spectrumId: activeSpectrum.id,
         x: activeSpectrum.x,
         y: sy,
@@ -241,10 +298,14 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
     subFactor,
     spectra,
     onPreviewChange,
+    t,
   ]);
 
   const selectedCount = spectra.filter((s) => s.selected).length;
-  const targetLabel = selectedCount > 1 ? `к выбранным (${selectedCount})` : 'к активному';
+  const targetLabel =
+    selectedCount > 1
+      ? t(`к выбранным (${selectedCount})`, `selected (${selectedCount})`)
+      : t('к активному', 'active');
 
   const unitLabel = (u: YUnit) => (u === '%T' ? '%T' : u === 'T' ? 'T' : u === 'd1' ? 'd1' : u === 'd2' ? 'd2' : u);
 
@@ -258,7 +319,7 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
       >
         <div className="px-3.5 py-2.5 bg-[#F1F5F9] border-b border-slate-200 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <span className="text-xs font-semibold text-slate-800">Спектры</span>
+            <span className="text-xs font-semibold text-slate-800">{t('Спектры', 'Spectra')}</span>
             <span className="text-xs font-mono tabular-nums text-slate-500">
               {spectra.length}
             </span>
@@ -269,7 +330,7 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
               onClick={() => onSelectAll(selectedCount < spectra.length)}
               className="text-xs text-slate-600 hover:text-[var(--accent)] transition-colors cursor-pointer"
             >
-              {selectedCount < spectra.length ? 'Выбрать все' : 'Снять выбор'}
+              {selectedCount < spectra.length ? t('Выбрать все', 'Select all') : t('Снять выбор', 'Clear selection')}
             </button>
           )}
         </div>
@@ -277,10 +338,10 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
         <div className="overflow-y-auto flex-1 divide-y divide-slate-200 bg-white">
           {spectra.length === 0 ? (
             <div className="px-4 py-6 text-xs text-slate-500">
-              Нет открытых спектров. Загрузите файлы .a2r, .dx или .csv.
+              {t('Нет открытых спектров. Загрузите файлы .a2r, .dx или .csv.', 'No spectra loaded. Import .a2r, .dx, or .csv files.')}
             </div>
           ) : (
-            spectra.map((sp) => {
+            spectra.map((sp, idx) => {
               const isActive = sp.id === activeSpectrum?.id;
               const xLo = Math.round(sp.x[0] ?? 0);
               const xHi = Math.round(sp.x[sp.x.length - 1] ?? 0);
@@ -301,19 +362,74 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                         onToggleSelected(sp.id);
                       }}
                       onClick={(e) => e.stopPropagation()}
-                      aria-label={`Выбрать ${sp.name}`}
+                      aria-label={t(`Выбрать ${sp.name}`, `Select ${sp.name}`)}
                       className="h-3.5 w-3.5 accent-[var(--accent)] cursor-pointer"
                     />
-                    <span
-                      className="inline-block h-2.5 w-2.5 shrink-0"
+                    <label
+                      title={t('Изменить цвет линии спектра', 'Change curve color')}
+                      onClick={(e) => e.stopPropagation()}
+                      className="relative inline-block h-3 w-3 shrink-0 cursor-pointer border border-black/15"
                       style={{ backgroundColor: sp.color }}
-                    />
-                    <span className={`text-xs truncate flex-1 ${isActive ? 'font-semibold text-slate-900' : 'font-medium text-slate-800'}`}>
-                      {sp.name}
-                    </span>
+                    >
+                      <input
+                        type="color"
+                        value={sp.color}
+                        onChange={(e) => onChangeColor(sp.id, e.target.value)}
+                        aria-label={t(`Цвет линии ${sp.name}`, `Line color for ${sp.name}`)}
+                        className="sr-only"
+                      />
+                    </label>
+                    {renamingId === sp.id ? (
+                      <input
+                        type="text"
+                        autoFocus
+                        value={renamingValue}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => setRenamingValue(e.target.value)}
+                        onBlur={() => {
+                          const trimmed = renamingValue.trim();
+                          if (trimmed) onRenameSpectrum(sp.id, trimmed);
+                          setRenamingId(null);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            const trimmed = renamingValue.trim();
+                            if (trimmed) onRenameSpectrum(sp.id, trimmed);
+                            setRenamingId(null);
+                          } else if (e.key === 'Escape') {
+                            setRenamingId(null);
+                          }
+                        }}
+                        className="flex-1 min-w-0 px-1.5 py-0.5 text-xs bg-white border border-[var(--accent)] text-slate-900 focus:outline-none"
+                      />
+                    ) : (
+                      <span
+                        title={t('Двойной клик для переименования графика', 'Double-click to rename spectrum')}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          setRenamingId(sp.id);
+                          setRenamingValue(sp.name);
+                        }}
+                        className={`text-xs truncate flex-1 ${isActive ? 'font-semibold text-slate-900' : 'font-medium text-slate-800'}`}
+                      >
+                        {sp.name}
+                      </span>
+                    )}
                     <button
                       type="button"
-                      title={sp.visible ? 'Скрыть кривую' : 'Показать кривую'}
+                      title={t('Переименовать подпись графика', 'Rename spectrum label')}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setRenamingId(sp.id);
+                        setRenamingValue(sp.name);
+                      }}
+                      className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                    >
+                      <Pencil className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      title={sp.visible ? t('Скрыть кривую', 'Hide curve') : t('Показать кривую', 'Show curve')}
                       onClick={(e) => {
                         e.stopPropagation();
                         onToggleVisible(sp.id);
@@ -327,13 +443,41 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                   {/* Clean unboxed inline metadata with typographic separators */}
                   <div className="mt-1 pl-6 flex items-center justify-between gap-2">
                     <div className="text-[11px] font-mono tabular-nums text-slate-500 truncate">
-                      {xHi}–{xLo} см⁻¹ · {sp.x.length} · {unitLabel(sp.yUnit)} · {sp.sourceFormat.toUpperCase()}
+                      {xHi}–{xLo} {t('см⁻¹', 'cm⁻¹')} · {sp.x.length} · {unitLabel(sp.yUnit)} · {sp.sourceFormat.toUpperCase()}
                     </div>
                     <div className="flex items-center gap-0.5 shrink-0">
+                      {spectra.length > 1 && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            title={t('Поднять выше в списке и стопке', 'Move up in list & stack')}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onMoveSpectrum(sp.id, 'up');
+                            }}
+                            className="p-1 text-slate-400 hover:text-slate-800 disabled:opacity-25 disabled:hover:text-slate-400 cursor-pointer disabled:cursor-default"
+                          >
+                            <ChevronUp className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === spectra.length - 1}
+                            title={t('Опустить ниже в списке и стопке', 'Move down in list & stack')}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onMoveSpectrum(sp.id, 'down');
+                            }}
+                            className="p-1 text-slate-400 hover:text-slate-800 disabled:opacity-25 disabled:hover:text-slate-400 cursor-pointer disabled:cursor-default"
+                          >
+                            <ChevronDown className="h-3 w-3" />
+                          </button>
+                        </>
+                      )}
                       {sp.rawA2R && (
                         <button
                           type="button"
-                          title="Инспектор потоков .a2r"
+                          title={t('Инспектор потоков .a2r', '.a2r Stream Inspector')}
                           onClick={(e) => {
                             e.stopPropagation();
                             onOpenA2RInspector(sp.id);
@@ -347,7 +491,10 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                         <>
                           <button
                             type="button"
-                            title={`Отменить шаг (${sp.history[sp.history.length - 1].label})`}
+                            title={t(
+                              `Отменить шаг (${sp.history[sp.history.length - 1].label})`,
+                              `Undo step (${sp.history[sp.history.length - 1].label})`
+                            )}
                             onClick={(e) => {
                               e.stopPropagation();
                               onUndoSpectrum(sp.id);
@@ -358,7 +505,7 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                           </button>
                           <button
                             type="button"
-                            title="Сбросить к исходному файлу"
+                            title={t('Сбросить к исходному файлу', 'Reset to original file')}
                             onClick={(e) => {
                               e.stopPropagation();
                               onResetSpectrum(sp.id);
@@ -371,7 +518,7 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                       )}
                       <button
                         type="button"
-                        title="Дублировать спектр"
+                        title={t('Дублировать спектр', 'Duplicate spectrum')}
                         onClick={(e) => {
                           e.stopPropagation();
                           onDuplicateSpectrum(sp.id);
@@ -382,7 +529,7 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                       </button>
                       <button
                         type="button"
-                        title="Удалить спектр"
+                        title={t('Удалить спектр', 'Delete spectrum')}
                         onClick={(e) => {
                           e.stopPropagation();
                           onDeleteSpectrum(sp.id);
@@ -405,12 +552,12 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
         <div className="flex-1 flex flex-col min-h-0">
           <div className="px-3.5 py-2 bg-[#F1F5F9] border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
             <span className="text-xs font-semibold text-[var(--accent-text)] truncate">
-              {TOOL_TITLES[activeTool]}
+              {toolTitles[activeTool]}
             </span>
             <button
               type="button"
               onClick={onCloseTool}
-              title="Скрыть панель инструмента"
+              title={t('Скрыть панель инструмента', 'Hide tool panel')}
               className="p-0.5 text-slate-500 hover:text-slate-900 cursor-pointer"
             >
               <X className="h-3.5 w-3.5" />
@@ -420,7 +567,7 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
           <div className="flex-1 overflow-y-auto p-3.5 space-y-4 bg-white">
             {!activeSpectrum ? (
               <p className="text-xs text-slate-500">
-                Откройте хотя бы один спектр, чтобы применить инструмент.
+                {t('Откройте хотя бы один спектр, чтобы применить инструмент.', 'Open at least one spectrum to use this tool.')}
               </p>
             ) : (
               <>
@@ -429,15 +576,15 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                 <div className="space-y-3.5">
                   <div>
                     <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                      Метод базовой линии
+                      {t('Метод базовой линии', 'Baseline Method')}
                     </label>
                     <div className="grid grid-cols-2 gap-1 p-0.5 bg-slate-100 border border-slate-200">
                       {(
                         [
-                          { id: 'als', label: 'ALS (асимметр.)' },
+                          { id: 'als', label: t('ALS (асимметр.)', 'ALS (asym.)') },
                           { id: 'rubberband', label: 'Rubberband' },
-                          { id: 'poly', label: 'Полином (ModPoly)' },
-                          { id: 'anchors', label: 'По точкам' },
+                          { id: 'poly', label: t('Полином (ModPoly)', 'Polynomial (ModPoly)') },
+                          { id: 'anchors', label: t('По точкам', 'Anchor Points') },
                         ] as const
                       ).map((m) => (
                         <button
@@ -464,7 +611,7 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                     <div className="space-y-3">
                       <div>
                         <div className="flex justify-between text-xs mb-1">
-                          <span className="text-slate-600">Гладкость log₁₀(λ)</span>
+                          <span className="text-slate-600">{t('Гладкость log₁₀(λ)', 'Smoothness log₁₀(λ)')}</span>
                           <span className="font-mono tabular-nums text-slate-900">{alsLogLambda.toFixed(1)}</span>
                         </div>
                         <input
@@ -479,7 +626,7 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                       </div>
                       <div>
                         <div className="flex justify-between text-xs mb-1">
-                          <span className="text-slate-600">Асимметрия (p)</span>
+                          <span className="text-slate-600">{t('Асимметрия (p)', 'Asymmetry (p)')}</span>
                           <span className="font-mono tabular-nums text-slate-900">{alsP.toFixed(4)}</span>
                         </div>
                         <input
@@ -498,7 +645,7 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                   {baseMethod === 'poly' && (
                     <div>
                       <div className="flex justify-between text-xs mb-1">
-                        <span className="text-slate-600">Степень полинома</span>
+                        <span className="text-slate-600">{t('Степень полинома', 'Polynomial Degree')}</span>
                         <span className="font-mono tabular-nums text-slate-900">{polyDegree}</span>
                       </div>
                       <input
@@ -516,11 +663,14 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                   {baseMethod === 'anchors' && (
                     <div className="space-y-2 border border-slate-200 bg-[#F8FAFC] p-2.5 text-xs">
                       <p className="text-slate-600">
-                        Кликайте по графику, чтобы расставить опорные точки базовой линии (минимум 2).
+                        {t(
+                          'Кликайте по графику, чтобы расставить опорные точки базовой линии (минимум 2).',
+                          'Click on the plot to place baseline anchor points (minimum 2).'
+                        )}
                       </p>
                       <div className="flex items-center justify-between">
                         <span className="font-mono tabular-nums text-slate-800">
-                          Точек: {baselineAnchors.length}
+                          {t('Точек:', 'Points:')} {baselineAnchors.length}
                         </span>
                         <div className="flex gap-2">
                           <button
@@ -530,7 +680,7 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                               cursorTool === 'baselineAnchor' ? 'text-[var(--accent)] underline' : 'text-slate-600'
                             }`}
                           >
-                            Режим точек
+                            {t('Режим точек', 'Pick points')}
                           </button>
                           {baselineAnchors.length > 0 && (
                             <button
@@ -538,7 +688,7 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                               onClick={onClearBaselineAnchors}
                               className="text-xs text-rose-600 hover:underline cursor-pointer"
                             >
-                              Очистить
+                              {t('Очистить', 'Clear')}
                             </button>
                           )}
                         </div>
@@ -553,7 +703,7 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                       onChange={(e) => setShowBasePreview(e.target.checked)}
                       className="accent-[var(--accent)]"
                     />
-                    Показывать пунктирный предпросмотр на графике
+                    {t('Показывать пунктирный предпросмотр на графике', 'Show dashed baseline preview on plot')}
                   </label>
 
                   <button
@@ -567,7 +717,7 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                     }
                     className="w-full py-2 px-3 text-xs font-medium text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] transition-colors cursor-pointer"
                   >
-                    Вычесть базовую линию ({targetLabel})
+                    {t(`Вычесть базовую линию (${targetLabel})`, `Subtract Baseline (${targetLabel})`)}
                   </button>
                 </div>
               )}
@@ -576,7 +726,7 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
               {activeTool === 'smooth' && (
                 <div className="space-y-4">
                   <div className="space-y-3 pb-4 border-b border-slate-200">
-                    <h3 className="text-xs font-semibold text-slate-900">Сглаживание шума</h3>
+                    <h3 className="text-xs font-semibold text-slate-900">{t('Сглаживание шума', 'Noise Smoothing')}</h3>
                     <div className="grid grid-cols-2 gap-1 p-0.5 bg-slate-100 border border-slate-200">
                       <button
                         type="button"
@@ -585,7 +735,7 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                           smoothMethod === 'sg' ? 'bg-white text-slate-900' : 'text-slate-600'
                         }`}
                       >
-                        Савицкий–Голей
+                        {t('Савицкий–Голей', 'Savitzky–Golay')}
                       </button>
                       <button
                         type="button"
@@ -594,13 +744,13 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                           smoothMethod === 'ma' ? 'bg-white text-slate-900' : 'text-slate-600'
                         }`}
                       >
-                        Скользящее ср.
+                        {t('Скользящее ср.', 'Moving Avg.')}
                       </button>
                     </div>
 
                     <div>
                       <div className="flex justify-between text-xs mb-1">
-                        <span className="text-slate-600">Ширина окна (точек)</span>
+                        <span className="text-slate-600">{t('Ширина окна (точек)', 'Window Width (pts)')}</span>
                         <span className="font-mono tabular-nums text-slate-900">{smoothWindow}</span>
                       </div>
                       <input
@@ -617,7 +767,7 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                     {smoothMethod === 'sg' && (
                       <div>
                         <div className="flex justify-between text-xs mb-1">
-                          <span className="text-slate-600">Порядок полинома</span>
+                          <span className="text-slate-600">{t('Порядок полинома', 'Polynomial Order')}</span>
                           <span className="font-mono tabular-nums text-slate-900">{smoothPoly}</span>
                         </div>
                         <input
@@ -639,7 +789,7 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                         onChange={(e) => setShowSmoothPreview(e.target.checked)}
                         className="accent-[var(--accent)]"
                       />
-                      Живой предпросмотр кривой
+                      {t('Живой предпросмотр кривой', 'Live curve preview')}
                     </label>
 
                     <button
@@ -647,13 +797,13 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                       onClick={() => onApplySmooth(smoothMethod, smoothWindow, smoothPoly)}
                       className="w-full py-2 px-3 text-xs font-medium text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] transition-colors cursor-pointer"
                     >
-                      Применить сглаживание ({targetLabel})
+                      {t(`Применить сглаживание (${targetLabel})`, `Apply Smoothing (${targetLabel})`)}
                     </button>
                   </div>
 
                   {/* Normalization */}
                   <div className="space-y-2.5">
-                    <h3 className="text-xs font-semibold text-slate-900">Нормализация интенсивности</h3>
+                    <h3 className="text-xs font-semibold text-slate-900">{t('Нормализация интенсивности', 'Intensity Normalization')}</h3>
                     <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
@@ -667,7 +817,7 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                         onClick={() => onApplyNormalize('vector')}
                         className="py-1.5 px-2 text-xs font-medium text-slate-800 bg-[#F8FAFC] border border-slate-300 hover:bg-slate-100 cursor-pointer"
                       >
-                        Векторная (L2)
+                        {t('Векторная (L2)', 'Vector (L2)')}
                       </button>
                       <button
                         type="button"
@@ -681,7 +831,7 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                         onClick={() => onApplyNormalize('area')}
                         className="py-1.5 px-2 text-xs font-medium text-slate-800 bg-[#F8FAFC] border border-slate-300 hover:bg-slate-100 cursor-pointer"
                       >
-                        По площади
+                        {t('По площади', 'By Area')}
                       </button>
                     </div>
                     <div className="flex items-center gap-2 pt-1">
@@ -696,7 +846,7 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                         onClick={() => onApplyNormalize('peak', normPeakWn)}
                         className="flex-1 py-1.5 px-2 text-xs font-medium text-slate-800 bg-[#F8FAFC] border border-slate-300 hover:bg-slate-100 cursor-pointer"
                       >
-                        По пику (см⁻¹)
+                        {t('По пику (см⁻¹)', 'By Peak (cm⁻¹)')}
                       </button>
                     </div>
                   </div>
@@ -708,7 +858,7 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                 <div className="space-y-4">
                   <div className="space-y-2 pb-4 border-b border-slate-200">
                     <h3 className="text-xs font-semibold text-slate-900">
-                      Преобразование оси Y (сейчас: {activeSpectrum.yUnit})
+                      {t(`Преобразование оси Y (сейчас: ${activeSpectrum.yUnit})`, `Y-Axis Conversion (current: ${activeSpectrum.yUnit})`)}
                     </h3>
                     <div className="grid grid-cols-3 gap-1.5">
                       <button
@@ -737,23 +887,23 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
 
                   {/* ATR Correction */}
                   <div className="space-y-2.5 pb-4 border-b border-slate-200">
-                    <h3 className="text-xs font-semibold text-slate-900">ATR-коррекция (НПВО)</h3>
+                    <h3 className="text-xs font-semibold text-slate-900">{t('ATR-коррекция (НПВО)', 'ATR Correction')}</h3>
                     <div className="grid grid-cols-2 gap-2">
                       <div>
-                        <label className="block text-[11px] text-slate-600 mb-1">Кристалл ATR</label>
+                        <label className="block text-[11px] text-slate-600 mb-1">{t('Кристалл ATR', 'ATR Crystal')}</label>
                         <select
                           value={atrCrystal}
                           onChange={(e) => setAtrCrystal(e.target.value as 'diamond' | 'znse' | 'ge' | 'si')}
                           className="w-full px-2 py-1.5 text-xs border border-slate-300 bg-white"
                         >
-                          <option value="diamond">Алмаз (n=2.40)</option>
+                          <option value="diamond">{t('Алмаз (n=2.40)', 'Diamond (n=2.40)')}</option>
                           <option value="znse">ZnSe (n=2.43)</option>
-                          <option value="ge">Германий (n=4.00)</option>
-                          <option value="si">Кремний (n=3.42)</option>
+                          <option value="ge">{t('Германий (n=4.00)', 'Germanium (n=4.00)')}</option>
+                          <option value="si">{t('Кремний (n=3.42)', 'Silicon (n=3.42)')}</option>
                         </select>
                       </div>
                       <div>
-                        <label className="block text-[11px] text-slate-600 mb-1">n образца</label>
+                        <label className="block text-[11px] text-slate-600 mb-1">{t('n образца', 'Sample n')}</label>
                         <input
                           type="number"
                           step="0.05"
@@ -765,7 +915,7 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] text-slate-600 mb-1">Угол падения (°)</label>
+                        <label className="block text-[11px] text-slate-600 mb-1">{t('Угол падения (°)', 'Incidence Angle (°)')}</label>
                         <input
                           type="number"
                           step="1"
@@ -777,7 +927,7 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] text-slate-600 mb-1">Опорное ν (см⁻¹)</label>
+                        <label className="block text-[11px] text-slate-600 mb-1">{t('Опорное ν (см⁻¹)', 'Ref. ν (cm⁻¹)')}</label>
                         <input
                           type="number"
                           step="50"
@@ -792,16 +942,16 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                       onClick={() => onApplyATR(crystalN[atrCrystal], atrNSample, atrAngle, atrRefWn)}
                       className="w-full py-2 px-3 text-xs font-medium text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] transition-colors cursor-pointer"
                     >
-                      Применить ATR-коррекцию ({targetLabel})
+                      {t(`Применить ATR-коррекцию (${targetLabel})`, `Apply ATR Correction (${targetLabel})`)}
                     </button>
                   </div>
 
                   {/* Truncate Range */}
                   <div className="space-y-2.5">
-                    <h3 className="text-xs font-semibold text-slate-900">Обрезка диапазона (см⁻¹)</h3>
+                    <h3 className="text-xs font-semibold text-slate-900">{t('Обрезка диапазона (см⁻¹)', 'Truncate Range (cm⁻¹)')}</h3>
                     <div className="grid grid-cols-2 gap-2">
                       <div>
-                        <label className="block text-[11px] text-slate-600 mb-1">От (верхн.)</label>
+                        <label className="block text-[11px] text-slate-600 mb-1">{t('От (верхн.)', 'From (high)')}</label>
                         <input
                           type="number"
                           value={cutMax}
@@ -810,7 +960,7 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] text-slate-600 mb-1">До (нижн.)</label>
+                        <label className="block text-[11px] text-slate-600 mb-1">{t('До (нижн.)', 'To (low)')}</label>
                         <input
                           type="number"
                           value={cutMin}
@@ -824,7 +974,7 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                       onClick={() => onApplyTruncate(cutMin, cutMax)}
                       className="w-full py-1.5 px-3 text-xs font-medium text-slate-800 bg-[#F8FAFC] border border-slate-300 hover:bg-slate-100 cursor-pointer"
                     >
-                      Обрезать диапазон ({targetLabel})
+                      {t(`Обрезать диапазон (${targetLabel})`, `Truncate Range (${targetLabel})`)}
                     </button>
                   </div>
                 </div>
@@ -835,12 +985,12 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                 <div className="space-y-4">
                   {/* Subtraction A - k*B */}
                   <div className="space-y-2.5 pb-4 border-b border-slate-200">
-                    <h3 className="text-xs font-semibold text-slate-900">Вычитание спектров (A − k·B)</h3>
+                    <h3 className="text-xs font-semibold text-slate-900">{t('Вычитание спектров (A − k·B)', 'Spectral Subtraction (A − k·B)')}</h3>
                     <div className="text-[11px] text-slate-600 truncate">
-                      Спектр A: <span className="font-medium text-slate-900">{activeSpectrum.name}</span>
+                      {t('Спектр A:', 'Spectrum A:')} <span className="font-medium text-slate-900">{activeSpectrum.name}</span>
                     </div>
                     <div>
-                      <label className="block text-[11px] text-slate-600 mb-1">Вычитаемый спектр B</label>
+                      <label className="block text-[11px] text-slate-600 mb-1">{t('Вычитаемый спектр B', 'Subtrahend Spectrum B')}</label>
                       <select
                         value={subtrahendId}
                         onChange={(e) => setSubtrahendId(e.target.value)}
@@ -858,7 +1008,7 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
 
                     <div>
                       <div className="flex justify-between text-xs mb-1">
-                        <span className="text-slate-600">Коэффициент k</span>
+                        <span className="text-slate-600">{t('Коэффициент k', 'Factor k')}</span>
                         <span className="font-mono tabular-nums text-slate-900">{subFactor.toFixed(2)}</span>
                       </div>
                       <input
@@ -879,7 +1029,7 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                         onChange={(e) => setShowSubPreview(e.target.checked)}
                         className="accent-[var(--accent)]"
                       />
-                      Предпросмотр разностного спектра
+                      {t('Предпросмотр разностного спектра', 'Preview difference spectrum')}
                     </label>
 
                     <div className="grid grid-cols-2 gap-1.5">
@@ -889,7 +1039,7 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                         onClick={() => onApplySubtraction(subtrahendId, subFactor, true)}
                         className="py-1.5 px-2 text-xs font-medium text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-40 cursor-pointer"
                       >
-                        Новый спектр
+                        {t('Новый спектр', 'New Spectrum')}
                       </button>
                       <button
                         type="button"
@@ -897,14 +1047,14 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                         onClick={() => onApplySubtraction(subtrahendId, subFactor, false)}
                         className="py-1.5 px-2 text-xs font-medium text-slate-800 bg-[#F8FAFC] border border-slate-300 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
                       >
-                        Заменить A
+                        {t('Заменить A', 'Replace A')}
                       </button>
                     </div>
                   </div>
 
                   {/* Average selected */}
                   <div className="space-y-2 pb-4 border-b border-slate-200">
-                    <h3 className="text-xs font-semibold text-slate-900">Усреднение</h3>
+                    <h3 className="text-xs font-semibold text-slate-900">{t('Усреднение', 'Averaging')}</h3>
                     <button
                       type="button"
                       disabled={selectedCount < 2}
@@ -912,16 +1062,16 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                       className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-medium text-slate-800 bg-[#F8FAFC] border border-slate-300 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
                     >
                       <Layers className="h-3.5 w-3.5" />
-                      Усреднить выбранные ({selectedCount})
+                      {t(`Усреднить выбранные (${selectedCount})`, `Average Selected (${selectedCount})`)}
                     </button>
                   </div>
 
                   {/* Derivatives */}
                   <div className="space-y-2.5">
-                    <h3 className="text-xs font-semibold text-slate-900">Производные Савицкого–Голея</h3>
+                    <h3 className="text-xs font-semibold text-slate-900">{t('Производные Савицкого–Голея', 'Savitzky–Golay Derivatives')}</h3>
                     <div>
                       <div className="flex justify-between text-xs mb-1">
-                        <span className="text-slate-600">Окно дифференцирования</span>
+                        <span className="text-slate-600">{t('Окно дифференцирования', 'Differentiation Window')}</span>
                         <span className="font-mono tabular-nums text-slate-900">{derivWindow}</span>
                       </div>
                       <input
@@ -940,14 +1090,14 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                         onClick={() => onApplyDerivative(1, derivWindow)}
                         className="py-1.5 px-2 text-xs font-medium text-slate-800 bg-[#F8FAFC] border border-slate-300 hover:bg-slate-100 cursor-pointer"
                       >
-                        1-я (dY/dν)
+                        {t('1-я (dY/dν)', '1st (dY/dν)')}
                       </button>
                       <button
                         type="button"
                         onClick={() => onApplyDerivative(2, derivWindow)}
                         className="py-1.5 px-2 text-xs font-medium text-slate-800 bg-[#F8FAFC] border border-slate-300 hover:bg-slate-100 cursor-pointer"
                       >
-                        2-я (d²Y/dν²)
+                        {t('2-я (d²Y/dν²)', '2nd (d²Y/dν²)')}
                       </button>
                     </div>
                   </div>
@@ -958,10 +1108,10 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
               {activeTool === 'peaks' && (
                 <div className="space-y-4">
                   <div className="space-y-3 pb-4 border-b border-slate-200">
-                    <h3 className="text-xs font-semibold text-slate-900">Автопоиск пиков и подписи</h3>
+                    <h3 className="text-xs font-semibold text-slate-900">{t('Автопоиск пиков и подписи', 'Peak Detection & Labels')}</h3>
                     <div>
                       <div className="flex justify-between text-xs mb-1">
-                        <span className="text-slate-600">Мин. выраженность (% от диап.)</span>
+                        <span className="text-slate-600">{t('Мин. выраженность (% от диап.)', 'Min. Prominence (% range)')}</span>
                         <span className="font-mono tabular-nums text-slate-900">{peakPromPct}%</span>
                       </div>
                       <input
@@ -977,7 +1127,7 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
 
                     <div className="grid grid-cols-2 gap-2">
                       <div>
-                        <label className="block text-[11px] text-slate-600 mb-1">Мин. шаг (см⁻¹)</label>
+                        <label className="block text-[11px] text-slate-600 mb-1">{t('Мин. шаг (см⁻¹)', 'Min. Spacing (cm⁻¹)')}</label>
                         <input
                           type="number"
                           min={2}
@@ -988,7 +1138,7 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] text-slate-600 mb-1">Макс. пиков</label>
+                        <label className="block text-[11px] text-slate-600 mb-1">{t('Макс. пиков', 'Max Peaks')}</label>
                         <input
                           type="number"
                           min={3}
@@ -1006,21 +1156,21 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                         onClick={() => onFindPeaks(peakPromPct / 100, peakMinDist, peakMaxCount)}
                         className="flex-1 py-2 px-3 text-xs font-medium text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] transition-colors cursor-pointer"
                       >
-                        Найти пики ({targetLabel})
+                        {t(`Найти пики (${targetLabel})`, `Find Peaks (${targetLabel})`)}
                       </button>
                       <button
                         type="button"
                         onClick={onClearPeaks}
                         className="py-2 px-2.5 text-xs text-slate-600 bg-[#F8FAFC] border border-slate-300 hover:bg-slate-100 cursor-pointer"
                       >
-                        Сброс
+                        {t('Сброс', 'Clear')}
                       </button>
                     </div>
                   </div>
 
                   {/* Area Integration */}
                   <div className="space-y-2.5">
-                    <h3 className="text-xs font-semibold text-slate-900">Интегрирование площадей</h3>
+                    <h3 className="text-xs font-semibold text-slate-900">{t('Интегрирование площадей', 'Band Area Integration')}</h3>
                     <div className="grid grid-cols-2 gap-1 p-0.5 bg-slate-100 border border-slate-200">
                       <button
                         type="button"
@@ -1029,7 +1179,7 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                           integralBaselineMode === 'linear' ? 'bg-white text-slate-900' : 'text-slate-600'
                         }`}
                       >
-                        Линейная базовая
+                        {t('Линейная базовая', 'Linear Baseline')}
                       </button>
                       <button
                         type="button"
@@ -1038,7 +1188,7 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                           integralBaselineMode === 'zero' ? 'bg-white text-slate-900' : 'text-slate-600'
                         }`}
                       >
-                        До Y = 0
+                        {t('До Y = 0', 'To Y = 0')}
                       </button>
                     </div>
 
@@ -1052,12 +1202,14 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                       }`}
                     >
                       <Crosshair className="h-3.5 w-3.5" />
-                      {cursorTool === 'integrate' ? 'Выделите полосу мышью на графике' : 'Выделить интервал на графике'}
+                      {cursorTool === 'integrate'
+                        ? t('Выделите полосу мышью на графике', 'Drag across band on plot')
+                        : t('Выделить интервал на графике', 'Select Interval on Plot')}
                     </button>
 
                     <div className="grid grid-cols-2 gap-2 pt-1">
                       <div>
-                        <label className="block text-[11px] text-slate-600 mb-1">ν₁ (см⁻¹)</label>
+                        <label className="block text-[11px] text-slate-600 mb-1">{t('ν₁ (см⁻¹)', 'ν₁ (cm⁻¹)')}</label>
                         <input
                           type="number"
                           value={intEnd}
@@ -1066,7 +1218,7 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] text-slate-600 mb-1">ν₂ (см⁻¹)</label>
+                        <label className="block text-[11px] text-slate-600 mb-1">{t('ν₂ (см⁻¹)', 'ν₂ (cm⁻¹)')}</label>
                         <input
                           type="number"
                           value={intStart}
@@ -1081,8 +1233,521 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
                       className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-3 text-xs font-medium text-slate-800 bg-[#F8FAFC] border border-slate-300 hover:bg-slate-100 cursor-pointer"
                     >
                       <Plus className="h-3.5 w-3.5" />
-                      Вычислить площадь интервала
+                      {t('Вычислить площадь интервала', 'Calculate Interval Area')}
                     </button>
+                  </div>
+                </div>
+              )}
+
+              {/* 6. STYLING, LABELS & GRAPHICAL ANNOTATIONS */}
+              {activeTool === 'annotate' && (
+                <div className="space-y-4">
+                  {/* Оформление и подпись активного графика */}
+                  <div className="space-y-3 pb-4 border-b border-slate-200">
+                    <h3 className="text-xs font-semibold text-slate-900">{t('Стиль и подпись кривой', 'Curve Style & Label')}</h3>
+
+                    <div>
+                      <label className="block text-[11px] text-slate-600 mb-1">{t('Подпись активного графика', 'Active Spectrum Label')}</label>
+                      <input
+                        type="text"
+                        value={activeSpectrum.name}
+                        onChange={(e) => onRenameSpectrum(activeSpectrum.id, e.target.value)}
+                        className="w-full px-2 py-1.5 text-xs border border-slate-300 bg-white text-slate-900"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] text-slate-600 mb-1">{t('Цвет кривой', 'Curve Color')}</label>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="color"
+                          value={activeSpectrum.color}
+                          onChange={(e) => onUpdateSpectrumStyle(activeSpectrum.id, { color: e.target.value })}
+                          className="h-6 w-7 border border-slate-300 bg-white p-0 cursor-pointer shrink-0"
+                        />
+                        <div className="flex flex-wrap gap-1">
+                          {QUICK_COLORS.map((c) => (
+                            <button
+                              key={c}
+                              type="button"
+                              onClick={() => onUpdateSpectrumStyle(activeSpectrum.id, { color: c })}
+                              className={`h-5 w-5 border cursor-pointer ${
+                                activeSpectrum.color.toLowerCase() === c.toLowerCase()
+                                  ? 'border-slate-900 ring-1 ring-slate-900'
+                                  : 'border-slate-300'
+                              }`}
+                              style={{ backgroundColor: c }}
+                              aria-label={t(`Цвет ${c}`, `Color ${c}`)}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="flex justify-between text-xs mb-1">
+                        <span className="text-slate-600">{t('Толщина линии', 'Line Width')}</span>
+                        <span className="font-mono tabular-nums text-slate-900">
+                          {(activeSpectrum.lineWidth ?? 1.8).toFixed(1)} px
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.6}
+                        max={4.6}
+                        step={0.2}
+                        value={activeSpectrum.lineWidth ?? 1.8}
+                        onChange={(e) =>
+                          onUpdateSpectrumStyle(activeSpectrum.id, { lineWidth: parseFloat(e.target.value) })
+                        }
+                        className="w-full accent-[var(--accent)]"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] text-slate-600 mb-1.5">{t('Вид линии кривой', 'Line Style')}</label>
+                      <div className="grid grid-cols-2 gap-1">
+                        {LINE_STYLE_OPTIONS.map((opt) => {
+                          const active = (activeSpectrum.lineStyle ?? 'solid') === opt.id;
+                          const dash = getLineDashPattern(opt.id, 1.5).join(',');
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => onUpdateSpectrumStyle(activeSpectrum.id, { lineStyle: opt.id })}
+                              className={`px-2 py-1.5 border text-left transition-colors cursor-pointer ${
+                                active
+                                  ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent-text)]'
+                                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                              }`}
+                            >
+                              <svg viewBox="0 0 80 8" className="w-full h-2 mb-1">
+                                <line
+                                  x1="0"
+                                  y1="4"
+                                  x2="80"
+                                  y2="4"
+                                  stroke="currentColor"
+                                  strokeWidth="2"
+                                  strokeDasharray={dash || undefined}
+                                />
+                              </svg>
+                              <span className="block text-[10px] leading-tight truncate">
+                                {translateLineStyle(opt.id, lang)}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Инструменты рисования на графике */}
+                  <div className="space-y-3 pb-4 border-b border-slate-200">
+                    <h3 className="text-xs font-semibold text-slate-900">{t('Рисование и текст на графике', 'Drawing & Text Annotations')}</h3>
+                    <div className="grid grid-cols-4 gap-1 p-0.5 bg-slate-100 border border-slate-200">
+                      {(
+                        [
+                          { id: 'select', label: t('Выбор', 'Select'), icon: MousePointer2 },
+                          { id: 'rect', label: t('Зона', 'Box'), icon: Square },
+                          { id: 'line', label: t('Линия', 'Line'), icon: Minus },
+                          { id: 'text', label: t('Текст', 'Text'), icon: Type },
+                        ] as const
+                      ).map((item) => {
+                        const Icon = item.icon;
+                        const active = cursorTool === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => onCursorToolChange(item.id)}
+                            className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 text-[10px] font-medium cursor-pointer ${
+                              active ? 'bg-white text-[var(--accent-text)] shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            <Icon className="h-3.5 w-3.5" />
+                            <span>{item.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <p className="text-[11px] text-slate-500 leading-snug">
+                      {cursorTool === 'rect'
+                        ? t(
+                            'Потяните мышью по графику, чтобы выделить зону прямоугольником (Shift — квадрат).',
+                            'Drag across the plot to draw a highlight rectangle (hold Shift for a square).'
+                          )
+                        : cursorTool === 'line'
+                          ? t(
+                              'Потяните мышью для линии или стрелки (Shift — строго горизонтально/вертикально).',
+                              'Drag on the plot to draw a line or arrow (hold Shift to snap horizontally/vertically).'
+                            )
+                          : cursorTool === 'text'
+                            ? t(
+                                'Кликните в любом месте активного графика, чтобы разместить текстовую подпись.',
+                                'Click anywhere on the active plot to place a text label.'
+                              )
+                            : t(
+                                'Кликните по фигуре или тексту, чтобы выделить и перетащить; Delete — удалить.',
+                                'Click a shape or text to select and move; press Delete to remove.'
+                              )}
+                    </p>
+
+                    {/* Свойства выбранного объекта или стиль новых объектов */}
+                    <div className="space-y-2.5 border border-slate-200 bg-[#F8FAFC] p-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-semibold text-slate-800">
+                          {selectedAnnotation
+                            ? selectedAnnotation.type === 'rect'
+                              ? t('Выбрана зона (прямоугольник)', 'Selected Box Region')
+                              : selectedAnnotation.type === 'line'
+                                ? t('Выбрана линия / стрелка', 'Selected Line / Arrow')
+                                : t('Выбрана текстовая подпись', 'Selected Text Label')
+                            : t('Параметры новых объектов', 'New Annotation Style')}
+                        </span>
+                        {selectedAnnotation && (
+                          <button
+                            type="button"
+                            onClick={() => onDeleteAnnotation(selectedAnnotation.id)}
+                            className="text-[11px] text-rose-600 hover:underline cursor-pointer"
+                          >
+                            {t('Удалить', 'Delete')}
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Цвет объекта */}
+                      <div>
+                        <label className="block text-[11px] text-slate-600 mb-1">{t('Цвет', 'Color')}</label>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="color"
+                            value={selectedAnnotation ? selectedAnnotation.color : annotationDefaults.color}
+                            onChange={(e) => {
+                              const color = e.target.value;
+                              if (selectedAnnotation) onUpdateAnnotation(selectedAnnotation.id, { color });
+                              onAnnotationDefaultsChange({ color });
+                            }}
+                            className="h-6 w-7 border border-slate-300 bg-white p-0 cursor-pointer shrink-0"
+                          />
+                          <div className="flex flex-wrap gap-1">
+                            {QUICK_COLORS.map((c) => (
+                              <button
+                                key={c}
+                                type="button"
+                                onClick={() => {
+                                  if (selectedAnnotation) onUpdateAnnotation(selectedAnnotation.id, { color: c });
+                                  onAnnotationDefaultsChange({ color: c });
+                                }}
+                                className="h-4.5 w-4.5 border border-slate-300 cursor-pointer"
+                                style={{ backgroundColor: c }}
+                                aria-label={t(`Цвет объекта ${c}`, `Annotation color ${c}`)}
+                              />
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Текстовые параметры */}
+                      {(selectedAnnotation?.type === 'text' || (!selectedAnnotation && cursorTool === 'text')) && (
+                        <div className="space-y-2">
+                          {selectedAnnotation?.type === 'text' && (
+                            <div>
+                              <label className="block text-[11px] text-slate-600 mb-1">{t('Текст подписи', 'Label Text')}</label>
+                              <input
+                                type="text"
+                                value={selectedAnnotation.text}
+                                onChange={(e) => onUpdateAnnotation(selectedAnnotation.id, { text: e.target.value })}
+                                className="w-full px-2 py-1 text-xs border border-slate-300 bg-white"
+                              />
+                            </div>
+                          )}
+                          <div>
+                            <div className="flex justify-between text-[11px] mb-0.5">
+                              <span className="text-slate-600">{t('Размер шрифта', 'Font Size')}</span>
+                              <span className="font-mono tabular-nums text-slate-900">
+                                {selectedAnnotation?.type === 'text'
+                                  ? selectedAnnotation.fontSize
+                                  : annotationDefaults.fontSize}{' '}
+                                px
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={10}
+                              max={28}
+                              step={1}
+                              value={
+                                selectedAnnotation?.type === 'text'
+                                  ? selectedAnnotation.fontSize
+                                  : annotationDefaults.fontSize
+                              }
+                              onChange={(e) => {
+                                const fontSize = parseInt(e.target.value, 10);
+                                if (selectedAnnotation?.type === 'text') {
+                                  onUpdateAnnotation(selectedAnnotation.id, { fontSize });
+                                }
+                                onAnnotationDefaultsChange({ fontSize });
+                              }}
+                              className="w-full accent-[var(--accent)]"
+                            />
+                          </div>
+                          <div className="flex items-center gap-4 text-xs text-slate-700">
+                            <label className="flex items-center gap-1.5 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={
+                                  selectedAnnotation?.type === 'text' ? selectedAnnotation.bold : annotationDefaults.bold
+                                }
+                                onChange={(e) => {
+                                  const bold = e.target.checked;
+                                  if (selectedAnnotation?.type === 'text') {
+                                    onUpdateAnnotation(selectedAnnotation.id, { bold });
+                                  }
+                                  onAnnotationDefaultsChange({ bold });
+                                }}
+                                className="accent-[var(--accent)]"
+                              />
+                              {t('Жирный', 'Bold')}
+                            </label>
+                            <label className="flex items-center gap-1.5 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={
+                                  selectedAnnotation?.type === 'text'
+                                    ? selectedAnnotation.background
+                                    : annotationDefaults.background
+                                }
+                                onChange={(e) => {
+                                  const background = e.target.checked;
+                                  if (selectedAnnotation?.type === 'text') {
+                                    onUpdateAnnotation(selectedAnnotation.id, { background });
+                                  }
+                                  onAnnotationDefaultsChange({ background });
+                                }}
+                                className="accent-[var(--accent)]"
+                              />
+                              {t('Подложка', 'Background')}
+                            </label>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Параметры линии/рамки для прямоугольника и линии */}
+                      {(!selectedAnnotation ? cursorTool !== 'text' : selectedAnnotation.type !== 'text') && (
+                        <div className="space-y-2">
+                          <div>
+                            <div className="flex justify-between text-[11px] mb-0.5">
+                              <span className="text-slate-600">{t('Толщина контура', 'Stroke Width')}</span>
+                              <span className="font-mono tabular-nums text-slate-900">
+                                {(selectedAnnotation && selectedAnnotation.type !== 'text'
+                                  ? selectedAnnotation.lineWidth
+                                  : annotationDefaults.lineWidth
+                                ).toFixed(1)}{' '}
+                                px
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0.8}
+                              max={5.0}
+                              step={0.2}
+                              value={
+                                selectedAnnotation && selectedAnnotation.type !== 'text'
+                                  ? selectedAnnotation.lineWidth
+                                  : annotationDefaults.lineWidth
+                              }
+                              onChange={(e) => {
+                                const lineWidth = parseFloat(e.target.value);
+                                if (selectedAnnotation && selectedAnnotation.type !== 'text') {
+                                  onUpdateAnnotation(selectedAnnotation.id, { lineWidth });
+                                }
+                                onAnnotationDefaultsChange({ lineWidth });
+                              }}
+                              className="w-full accent-[var(--accent)]"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] text-slate-600 mb-1">{t('Вид линии', 'Line Style')}</label>
+                            <div className="grid grid-cols-2 gap-1">
+                              {LINE_STYLE_OPTIONS.map((opt) => {
+                                const currentStyle =
+                                  selectedAnnotation && selectedAnnotation.type !== 'text'
+                                    ? selectedAnnotation.lineStyle
+                                    : annotationDefaults.lineStyle;
+                                const active = currentStyle === opt.id;
+                                const dash = getLineDashPattern(opt.id, 1.5).join(',');
+                                return (
+                                  <button
+                                    key={opt.id}
+                                    type="button"
+                                    onClick={() => {
+                                      if (selectedAnnotation && selectedAnnotation.type !== 'text') {
+                                        onUpdateAnnotation(selectedAnnotation.id, { lineStyle: opt.id });
+                                      }
+                                      onAnnotationDefaultsChange({ lineStyle: opt.id });
+                                    }}
+                                    className={`px-2 py-1 border text-left cursor-pointer ${
+                                      active
+                                        ? 'bg-white border-[var(--accent)] text-[var(--accent-text)]'
+                                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                                    }`}
+                                  >
+                                    <svg viewBox="0 0 80 8" className="w-full h-2 mb-0.5">
+                                      <line
+                                        x1="0"
+                                        y1="4"
+                                        x2="80"
+                                        y2="4"
+                                        stroke="currentColor"
+                                        strokeWidth="2"
+                                        strokeDasharray={dash || undefined}
+                                      />
+                                    </svg>
+                                    <span className="block text-[10px] leading-tight truncate">
+                                      {translateLineStyle(opt.id, lang)}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          {/* Заливка для прямоугольника */}
+                          {(selectedAnnotation?.type === 'rect' || (!selectedAnnotation && cursorTool === 'rect')) && (
+                            <div>
+                              <div className="flex justify-between text-[11px] mb-0.5">
+                                <span className="text-slate-600">{t('Заливка зоны', 'Region Fill')}</span>
+                                <span className="font-mono tabular-nums text-slate-900">
+                                  {Math.round(
+                                    (selectedAnnotation?.type === 'rect'
+                                      ? selectedAnnotation.fillOpacity
+                                      : annotationDefaults.fillOpacity) * 100
+                                  )}
+                                  %
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={0}
+                                max={0.35}
+                                step={0.05}
+                                value={
+                                  selectedAnnotation?.type === 'rect'
+                                    ? selectedAnnotation.fillOpacity
+                                    : annotationDefaults.fillOpacity
+                                }
+                                onChange={(e) => {
+                                  const fillOpacity = parseFloat(e.target.value);
+                                  if (selectedAnnotation?.type === 'rect') {
+                                    onUpdateAnnotation(selectedAnnotation.id, { fillOpacity });
+                                  }
+                                  onAnnotationDefaultsChange({ fillOpacity });
+                                }}
+                                className="w-full accent-[var(--accent)]"
+                              />
+                            </div>
+                          )}
+
+                          {/* Стрелка для линии */}
+                          {(selectedAnnotation?.type === 'line' || (!selectedAnnotation && cursorTool === 'line')) && (
+                            <label className="flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={
+                                  selectedAnnotation?.type === 'line'
+                                    ? selectedAnnotation.arrowEnd
+                                    : annotationDefaults.arrowEnd
+                                }
+                                onChange={(e) => {
+                                  const arrowEnd = e.target.checked;
+                                  if (selectedAnnotation?.type === 'line') {
+                                    onUpdateAnnotation(selectedAnnotation.id, { arrowEnd });
+                                  }
+                                  onAnnotationDefaultsChange({ arrowEnd });
+                                }}
+                                className="accent-[var(--accent)]"
+                              />
+                              {t('Стрелка на конце линии', 'Arrowhead at end')}
+                            </label>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Список аннотаций на графике */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-xs font-semibold text-slate-900">
+                        {t(`Объекты на графике (${annotations.length})`, `Plot Annotations (${annotations.length})`)}
+                      </h3>
+                      {annotations.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={onClearAnnotations}
+                          className="text-[11px] text-rose-600 hover:underline cursor-pointer"
+                        >
+                          {t('Очистить все', 'Clear all')}
+                        </button>
+                      )}
+                    </div>
+                    {annotations.length === 0 ? (
+                      <p className="text-[11px] text-slate-500">
+                        {t(
+                          'Пока нет выделенных зон или подписей. Выберите «Зона», «Линия» или «Текст» и отметьте область на графике.',
+                          'No boxes or labels yet. Choose Box, Line, or Text and mark an area on the plot.'
+                        )}
+                      </p>
+                    ) : (
+                      <div className="border border-slate-200 divide-y divide-slate-200 max-h-36 overflow-y-auto bg-white">
+                        {annotations.map((ann) => {
+                          const isSel = ann.id === selectedAnnotationId;
+                          const label =
+                            ann.type === 'text'
+                              ? t(`Текст: «${ann.text}»`, `Text: "${ann.text}"`)
+                              : ann.type === 'rect'
+                                ? t(
+                                    `Зона ${Math.round(Math.max(ann.x1, ann.x2))}–${Math.round(Math.min(ann.x1, ann.x2))} см⁻¹`,
+                                    `Box ${Math.round(Math.max(ann.x1, ann.x2))}–${Math.round(Math.min(ann.x1, ann.x2))} cm⁻¹`
+                                  )
+                                : `${ann.arrowEnd ? t('Стрелка', 'Arrow') : t('Линия', 'Line')} (${Math.round(ann.x1)}→${Math.round(ann.x2)})`;
+                          return (
+                            <div
+                              key={ann.id}
+                              onClick={() => {
+                                onSelectAnnotation(ann.id);
+                                onCursorToolChange('select');
+                              }}
+                              className={`px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px] cursor-pointer ${
+                                isSel ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] font-medium' : 'hover:bg-slate-50 text-slate-700'
+                              }`}
+                            >
+                              <span className="flex items-center gap-1.5 min-w-0 truncate">
+                                <span
+                                  className="inline-block h-2.5 w-2.5 shrink-0 border border-black/15"
+                                  style={{ backgroundColor: ann.color }}
+                                />
+                                <span className="truncate">{label}</span>
+                              </span>
+                              <button
+                                type="button"
+                                title={t('Удалить объект', 'Delete annotation')}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onDeleteAnnotation(ann.id);
+                                }}
+                                className="p-0.5 text-slate-400 hover:text-rose-600 cursor-pointer shrink-0"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -1092,7 +1757,10 @@ export const SpectraSidebar: React.FC<SpectraSidebarProps> = ({
         </div>
       ) : (
         <div className="px-3.5 py-2.5 border-t border-slate-200 bg-[#F8FAFC] text-[11px] text-slate-500">
-          Обработка, базовая линия и пики доступны в меню «Инструменты» сверху.
+          {t(
+            'Обработка, оформление кривых и аннотации доступны в меню «Инструменты» сверху.',
+            'Processing, curve styling, and annotations are available in the "Tools" menu above.'
+          )}
         </div>
       )}
     </aside>

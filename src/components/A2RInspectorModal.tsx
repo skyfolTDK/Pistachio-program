@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { X, SlidersHorizontal, Check, Copy } from 'lucide-react';
 import type { Spectrum, YUnit } from '../core/types';
 import { buildA2RDiagnosticReport, extractCustomA2RCandidate } from '../core/parsers/a2rParser';
+import { useI18n } from '../core/i18n';
 
 interface A2RInspectorModalProps {
   spectrum: Spectrum;
@@ -14,6 +15,7 @@ export const A2RInspectorModal: React.FC<A2RInspectorModalProps> = ({
   onClose,
   onApply,
 }) => {
+  const { t } = useI18n();
   const inspection = spectrum.rawA2R;
   const [mode, setMode] = useState<'auto' | 'manual'>('auto');
   const [copiedDiag, setCopiedDiag] = useState(false);
@@ -59,7 +61,10 @@ export const A2RInspectorModal: React.FC<A2RInspectorModalProps> = ({
       x: extracted.x,
       y: extracted.y,
       yUnit,
-      label: `Ручная калибровка (${dtype}, @0x${byteOffset.toString(16)}, ${extracted.x.length} тчк)`,
+      label: t(
+        `Ручная калибровка (${dtype}, @0x${byteOffset.toString(16)}, ${extracted.x.length} тчк)`,
+        `Manual calibration (${dtype}, @0x${byteOffset.toString(16)}, ${extracted.x.length} pts)`
+      ),
     };
   }, [
     inspection,
@@ -74,6 +79,7 @@ export const A2RInspectorModal: React.FC<A2RInspectorModalProps> = ({
     xEnd,
     yUnit,
     reverseOrder,
+    t,
   ]);
 
   // Miniature SVG path for live preview
@@ -141,7 +147,7 @@ export const A2RInspectorModal: React.FC<A2RInspectorModalProps> = ({
           <div className="flex items-center gap-2.5">
             <SlidersHorizontal className="h-4 w-4 text-[var(--accent)]" />
             <h2 className="text-sm font-semibold text-slate-900">
-              Инспектор потоков .a2r — {inspection.fileName}
+              {t('Инспектор потоков .a2r', '.a2r Stream Inspector')} — {inspection.fileName}
             </h2>
           </div>
           <button
@@ -157,9 +163,15 @@ export const A2RInspectorModal: React.FC<A2RInspectorModalProps> = ({
         <div className="p-5 overflow-y-auto space-y-4">
           {/* File summary line (unboxed metadata) */}
           <div className="text-xs font-mono text-slate-600">
-            Контейнер: <span className="text-slate-900 font-medium">{inspection.containerType}</span> · Размер:{' '}
-            <span className="text-slate-900">{(inspection.fileSize / 1024).toFixed(1)} КБ</span> · Найдено потоков:{' '}
-            <span className="text-slate-900">{inspection.streams.length}</span> · Кандидатов спектра:{' '}
+            {t('Контейнер:', 'Container:')}{' '}
+            <span className="text-slate-900 font-medium">{inspection.containerType}</span> ·{' '}
+            {t('Размер:', 'Size:')}{' '}
+            <span className="text-slate-900">
+              {(inspection.fileSize / 1024).toFixed(1)} {t('КБ', 'KB')}
+            </span>{' '}
+            · {t('Найдено потоков:', 'Streams found:')}{' '}
+            <span className="text-slate-900">{inspection.streams.length}</span> ·{' '}
+            {t('Кандидатов спектра:', 'Spectrum candidates:')}{' '}
             <span className="text-slate-900">{inspection.candidates.length}</span>
           </div>
 
@@ -172,7 +184,10 @@ export const A2RInspectorModal: React.FC<A2RInspectorModalProps> = ({
                 mode === 'auto' ? 'bg-white text-slate-900' : 'text-slate-600'
               }`}
             >
-              Авто-обнаруженные потоки ({inspection.candidates.length})
+              {t(
+                `Авто-обнаруженные потоки (${inspection.candidates.length})`,
+                `Auto-detected streams (${inspection.candidates.length})`
+              )}
             </button>
             <button
               type="button"
@@ -181,7 +196,7 @@ export const A2RInspectorModal: React.FC<A2RInspectorModalProps> = ({
                 mode === 'manual' ? 'bg-white text-slate-900' : 'text-slate-600'
               }`}
             >
-              Ручная бинарная калибровка
+              {t('Ручная бинарная калибровка', 'Manual binary calibration')}
             </button>
           </div>
 
@@ -209,7 +224,7 @@ export const A2RInspectorModal: React.FC<A2RInspectorModalProps> = ({
                     <div className="min-w-0">
                       <div className="text-xs font-medium text-slate-900 truncate">{cand.label}</div>
                       <div className="text-[11px] font-mono text-slate-500 truncate mt-0.5">
-                        {Math.round(cand.xEnd)}–{Math.round(cand.xStart)} см⁻¹ · {cand.yUnit} · {cand.notes}
+                        {Math.round(cand.xEnd)}–{Math.round(cand.xStart)} {t('см⁻¹', 'cm⁻¹')} · {cand.yUnit} · {cand.notes}
                       </div>
                     </div>
                     <span className="text-xs font-mono tabular-nums text-[var(--accent)] shrink-0">
@@ -223,7 +238,9 @@ export const A2RInspectorModal: React.FC<A2RInspectorModalProps> = ({
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 border border-slate-200 bg-[#F8FAFC] p-3.5 text-xs">
               {inspection.streams.length > 0 && (
                 <div className="col-span-2">
-                  <label className="block text-[11px] text-slate-600 mb-1">Поток контейнера</label>
+                  <label className="block text-[11px] text-slate-600 mb-1">
+                    {t('Поток контейнера', 'Container stream')}
+                  </label>
                   <select
                     value={streamName}
                     onChange={(e) => setStreamName(e.target.value)}
@@ -231,14 +248,16 @@ export const A2RInspectorModal: React.FC<A2RInspectorModalProps> = ({
                   >
                     {inspection.streams.map((st) => (
                       <option key={st.name} value={st.name}>
-                        {st.name} ({st.size} Б)
+                        {st.name} ({st.size} {t('Б', 'B')})
                       </option>
                     ))}
                   </select>
                 </div>
               )}
               <div>
-                <label className="block text-[11px] text-slate-600 mb-1">Смещение (байт)</label>
+                <label className="block text-[11px] text-slate-600 mb-1">
+                  {t('Смещение (байт)', 'Offset (bytes)')}
+                </label>
                 <input
                   type="number"
                   min={0}
@@ -249,7 +268,9 @@ export const A2RInspectorModal: React.FC<A2RInspectorModalProps> = ({
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-600 mb-1">Число точек</label>
+                <label className="block text-[11px] text-slate-600 mb-1">
+                  {t('Число точек', 'Point count')}
+                </label>
                 <input
                   type="number"
                   min={16}
@@ -260,19 +281,23 @@ export const A2RInspectorModal: React.FC<A2RInspectorModalProps> = ({
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-600 mb-1">Тип чисел</label>
+                <label className="block text-[11px] text-slate-600 mb-1">
+                  {t('Тип чисел', 'Data type')}
+                </label>
                 <select
                   value={dtype}
                   onChange={(e) => setDtype(e.target.value as 'float32' | 'float64' | 'int32')}
                   className="w-full px-2 py-1.5 border border-slate-300 bg-white font-mono"
                 >
-                  <option value="float32">float32 (4 Б)</option>
-                  <option value="float64">float64 (8 Б)</option>
-                  <option value="int32">int32 (4 Б)</option>
+                  <option value="float32">float32 (4 {t('Б', 'B')})</option>
+                  <option value="float64">float64 (8 {t('Б', 'B')})</option>
+                  <option value="int32">int32 (4 {t('Б', 'B')})</option>
                 </select>
               </div>
               <div>
-                <label className="block text-[11px] text-slate-600 mb-1">Порядок байт</label>
+                <label className="block text-[11px] text-slate-600 mb-1">
+                  {t('Порядок байт', 'Byte order')}
+                </label>
                 <select
                   value={endian}
                   onChange={(e) => setEndian(e.target.value as 'LE' | 'BE')}
@@ -283,7 +308,9 @@ export const A2RInspectorModal: React.FC<A2RInspectorModalProps> = ({
                 </select>
               </div>
               <div>
-                <label className="block text-[11px] text-slate-600 mb-1">ν мин (см⁻¹)</label>
+                <label className="block text-[11px] text-slate-600 mb-1">
+                  {t('ν мин (см⁻¹)', 'ν min (cm⁻¹)')}
+                </label>
                 <input
                   type="number"
                   value={xStart}
@@ -292,7 +319,9 @@ export const A2RInspectorModal: React.FC<A2RInspectorModalProps> = ({
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-600 mb-1">ν макс (см⁻¹)</label>
+                <label className="block text-[11px] text-slate-600 mb-1">
+                  {t('ν макс (см⁻¹)', 'ν max (cm⁻¹)')}
+                </label>
                 <input
                   type="number"
                   value={xEnd}
@@ -301,7 +330,7 @@ export const A2RInspectorModal: React.FC<A2RInspectorModalProps> = ({
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-600 mb-1">Ось Y</label>
+                <label className="block text-[11px] text-slate-600 mb-1">{t('Ось Y', 'Y Axis')}</label>
                 <select
                   value={yUnit}
                   onChange={(e) => setYUnit(e.target.value as YUnit)}
@@ -321,7 +350,7 @@ export const A2RInspectorModal: React.FC<A2RInspectorModalProps> = ({
                     onChange={(e) => setReverseOrder(e.target.checked)}
                     className="accent-[var(--accent)]"
                   />
-                  Отразить направление оси X (инверсия массива)
+                  {t('Отразить направление оси X (инверсия массива)', 'Reverse X-axis direction (invert array)')}
                 </label>
               </div>
             </div>
@@ -330,11 +359,16 @@ export const A2RInspectorModal: React.FC<A2RInspectorModalProps> = ({
           {/* Live Curve Preview */}
           <div className="border border-slate-200 bg-white p-3">
             <div className="flex items-center justify-between text-[11px] text-slate-500 mb-2">
-              <span>Предпросмотр декодированной кривой (4000 → 400 см⁻¹)</span>
+              <span>
+                {t(
+                  'Предпросмотр декодированной кривой (4000 → 400 см⁻¹)',
+                  'Decoded curve preview (4000 → 400 cm⁻¹)'
+                )}
+              </span>
               {previewData && (
                 <span className="font-mono tabular-nums text-slate-700">
-                  {previewData.x.length} точек · {Math.round(previewData.x[previewData.x.length - 1])}–
-                  {Math.round(previewData.x[0])} см⁻¹
+                  {previewData.x.length} {t('точек', 'pts')} · {Math.round(previewData.x[previewData.x.length - 1])}–
+                  {Math.round(previewData.x[0])} {t('см⁻¹', 'cm⁻¹')}
                 </span>
               )}
             </div>
@@ -343,7 +377,7 @@ export const A2RInspectorModal: React.FC<A2RInspectorModalProps> = ({
                 <path d={previewPath} fill="none" stroke="var(--accent)" strokeWidth="1.5" />
               ) : (
                 <text x="270" y="88" textAnchor="middle" fontSize="12" fill="#64748B">
-                  Нет данных для выбранного смещения
+                  {t('Нет данных для выбранного смещения', 'No data for selected offset')}
                 </text>
               )}
             </svg>
@@ -363,7 +397,9 @@ export const A2RInspectorModal: React.FC<A2RInspectorModalProps> = ({
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 cursor-pointer"
           >
             {copiedDiag ? <Check className="h-3.5 w-3.5 text-[var(--accent)]" /> : <Copy className="h-3.5 w-3.5" />}
-            {copiedDiag ? 'Дамп скопирован в буфер' : 'Скопировать дамп .a2r'}
+            {copiedDiag
+              ? t('Дамп скопирован в буфер', 'Dump copied to clipboard')
+              : t('Скопировать дамп .a2r', 'Copy .a2r dump')}
           </button>
           <div className="flex items-center gap-2">
             <button
@@ -371,7 +407,7 @@ export const A2RInspectorModal: React.FC<A2RInspectorModalProps> = ({
               onClick={onClose}
               className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 cursor-pointer"
             >
-              Отмена
+              {t('Отмена', 'Cancel')}
             </button>
             <button
               type="button"
@@ -380,7 +416,7 @@ export const A2RInspectorModal: React.FC<A2RInspectorModalProps> = ({
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-40 cursor-pointer"
             >
               <Check className="h-3.5 w-3.5" />
-              Применить поток к спектру
+              {t('Применить поток к спектру', 'Apply stream to spectrum')}
             </button>
           </div>
         </div>

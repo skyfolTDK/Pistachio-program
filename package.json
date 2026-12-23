@@ -1,7 +1,7 @@
 {
   "name": "pistachio-ir",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Pistachio-IR — лабораторная станция обработки ИК-спектров (FTIR, .a2r)",
   "author": "Pistachio-IR",
   "main": "electron/main.cjs",

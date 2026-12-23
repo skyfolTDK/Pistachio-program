@@ -4,13 +4,90 @@ export type SourceFormat = 'a2r' | 'dx' | 'csv' | 'dpt' | 'txt' | 'xy' | 'spc' |
 
 export type PlotMode = 'overlay' | 'stack';
 
-export type CursorTool = 'zoom' | 'pan' | 'integrate' | 'baselineAnchor';
+export type CursorTool =
+  | 'zoom'
+  | 'pan'
+  | 'integrate'
+  | 'baselineAnchor'
+  | 'select'
+  | 'rect'
+  | 'line'
+  | 'text';
 
-export type ActiveSection = 'spectra' | 'process' | 'batch' | 'compare';
+export type ActiveSection = 'spectra' | 'library' | 'batch' | 'compare';
 
-export type ProcessCategory = 'baseline' | 'smooth' | 'optics' | 'arithmetic' | 'peaks';
+export type ProcessCategory = 'baseline' | 'smooth' | 'optics' | 'arithmetic' | 'peaks' | 'annotate';
 
-export type BottomTab = 'peaks' | 'integrals' | 'compare' | 'metadata';
+export type LineStyle = 'solid' | 'dashed' | 'dotted' | 'dashdot' | 'longdash' | 'dashdotdot';
+
+export const LINE_STYLE_OPTIONS: { id: LineStyle; label: string; dash: number[] }[] = [
+  { id: 'solid', label: 'Сплошная', dash: [] },
+  { id: 'dashed', label: 'Пунктир', dash: [8, 5] },
+  { id: 'dotted', label: 'Точки', dash: [2, 4] },
+  { id: 'dashdot', label: 'Штрих-пунктир', dash: [10, 4, 2, 4] },
+  { id: 'longdash', label: 'Длинный пунктир', dash: [16, 6] },
+  { id: 'dashdotdot', label: 'Штрих-две точки', dash: [10, 4, 2, 3, 2, 4] },
+];
+
+export function getLineDashPattern(style: LineStyle | undefined, lineWidth = 1.6): number[] {
+  const scale = Math.max(0.75, lineWidth / 1.6);
+  const found = LINE_STYLE_OPTIONS.find((o) => o.id === style);
+  if (!found || found.dash.length === 0) return [];
+  return found.dash.map((v) => Number((v * scale).toFixed(1)));
+}
+
+export interface RectAnnotation {
+  id: string;
+  type: 'rect';
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  color: string;
+  lineWidth: number;
+  lineStyle: LineStyle;
+  fillOpacity: number; // 0..0.4
+}
+
+export interface LineAnnotation {
+  id: string;
+  type: 'line';
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  color: string;
+  lineWidth: number;
+  lineStyle: LineStyle;
+  arrowEnd: boolean;
+}
+
+export interface TextAnnotation {
+  id: string;
+  type: 'text';
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  fontSize: number;
+  bold: boolean;
+  background: boolean;
+}
+
+export type PlotAnnotation = RectAnnotation | LineAnnotation | TextAnnotation;
+
+export interface AnnotationStyleDefaults {
+  color: string;
+  lineWidth: number;
+  lineStyle: LineStyle;
+  fillOpacity: number;
+  arrowEnd: boolean;
+  fontSize: number;
+  bold: boolean;
+  background: boolean;
+}
+
+export type BottomTab = 'peaks' | 'predict' | 'integrals' | 'compare' | 'metadata';
 
 export interface Peak {
   index: number;
@@ -18,6 +95,10 @@ export interface Peak {
   intensity: number;
   prominence: number;
   assignment?: string;
+  shortAssignment?: string;
+  groupLabel?: string;
+  expectedCenter?: number;
+  deltaCm?: number;
 }
 
 export interface IntegralRegion {
@@ -76,6 +157,8 @@ export interface Spectrum {
   fileName: string;
   sourceFormat: SourceFormat;
   color: string;
+  lineWidth?: number;
+  lineStyle?: LineStyle;
   visible: boolean;
   selected: boolean;
   x: Float64Array;
